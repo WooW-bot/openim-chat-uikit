@@ -1,3 +1,5 @@
+import 'dart:io';
+
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -156,25 +158,44 @@ class MessageBubble extends StatelessWidget {
   Widget _buildPicture(ChatThemeData theme) {
     final url = message.pictureElem?.snapshotPicture?.url ??
         message.pictureElem?.sourcePicture?.url;
+    final localPath = message.pictureElem?.sourcePath;
+    final hasUrl = url != null && url.isNotEmpty;
+    final hasLocal = localPath != null && localPath.isNotEmpty;
+
+    Widget image;
+    if (hasUrl) {
+      image = Image.network(
+        url,
+        fit: BoxFit.cover,
+        loadingBuilder: (context, child, progress) {
+          if (progress == null) return child;
+          return _mediaPlaceholder(theme, Icons.image_outlined, 120);
+        },
+        errorBuilder: (_, __, ___) =>
+            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
+      );
+    } else if (hasLocal) {
+      image = Image.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) =>
+            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
+      );
+    } else {
+      image = _mediaPlaceholder(theme, Icons.image_outlined, 120);
+    }
+
     return _mediaMargin(
       ClipRRect(
         borderRadius: BorderRadius.circular(theme.bubbleRadius),
-        child: SizedBox(
-          width: 180,
-          height: (url == null || url.isEmpty) ? 120 : null,
-          child: (url != null && url.isNotEmpty)
-              ? Image.network(
-                  url,
-                  width: 180,
-                  fit: BoxFit.cover,
-                  loadingBuilder: (context, child, progress) {
-                    if (progress == null) return child;
-                    return _mediaPlaceholder(theme, Icons.image_outlined, 120);
-                  },
-                  errorBuilder: (_, __, ___) =>
-                      _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
-                )
-              : _mediaPlaceholder(theme, Icons.image_outlined, 120),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(
+            maxWidth: 180,
+            maxHeight: 240,
+            minWidth: 80,
+            minHeight: 80,
+          ),
+          child: image,
         ),
       ),
     );

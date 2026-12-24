@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
+import 'package:image_picker/image_picker.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
 void main() {
@@ -211,7 +212,16 @@ class _HomePageState extends State<_HomePage> {
     Navigator.of(context)
         .push(
           MaterialPageRoute(
-            builder: (_) => ChatPage(controller: chatCtrl, title: title),
+            builder: (_) => ChatPage(
+              controller: chatCtrl,
+              title: title,
+              onPickImage: () async {
+                final picked = await ImagePicker().pickImage(
+                  source: ImageSource.gallery,
+                );
+                return picked?.path;
+              },
+            ),
           ),
         )
         .then((_) => chatCtrl.dispose());

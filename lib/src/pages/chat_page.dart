@@ -14,11 +14,13 @@ class ChatPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.title,
+    this.onPickImage,
     this.onMessageLongPress,
   });
 
   final ChatController controller;
   final String title;
+  final Future<String?> Function()? onPickImage;
   final ValueChanged<Message>? onMessageLongPress;
 
   @override
@@ -162,6 +164,14 @@ class _ChatPageState extends State<ChatPage> {
               return ChatInputBar(
                 isSending: isSending,
                 onSend: widget.controller.sendText,
+                onPickImage: widget.onPickImage != null
+                    ? () async {
+                        final path = await widget.onPickImage!();
+                        if (path != null && path.isNotEmpty) {
+                          await widget.controller.sendImage(path);
+                        }
+                      }
+                    : null,
               );
             },
           ),

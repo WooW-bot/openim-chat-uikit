@@ -171,6 +171,47 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  Future<void> sendImage(
+    String imagePath, {
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanPath = imagePath.trim();
+    if (_disposed || cleanPath.isEmpty) return;
+
+    isSending.value = true;
+    Message? draft;
+    try {
+      draft = await OpenIM.iMManager.messageManager
+          .createImageMessageFromFullPath(imagePath: cleanPath);
+      if (_disposed) return;
+
+      draft.status = MessageStatus.sending;
+      _messages.insert(0, draft);
+      _safeNotify();
+
+      final sent = await OpenIM.iMManager.messageManager.sendMessage(
+        message: draft,
+        userID: userID,
+        groupID: groupID,
+        offlinePushInfo: offlinePushInfo ??
+            OfflinePushInfo(title: 'New Message', desc: '[图片]'),
+      );
+      if (_disposed) return;
+
+      _replaceByClientMsgID(draft.clientMsgID, sent);
+      _safeNotify();
+    } catch (e) {
+      if (_disposed) return;
+      _error = e;
+      if (draft != null) {
+        draft.status = MessageStatus.failed;
+        _safeNotify();
+      }
+    } finally {
+      if (!_disposed) isSending.value = false;
+    }
+  }
+
   Future<void> revokeMessage(Message message) async {
     final id = message.clientMsgID;
     if (_disposed || id == null) return;
