@@ -7,8 +7,9 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
-void main() {
+Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await ImagePathResolver.warmUp();
   runApp(const UIKitExampleApp());
 }
 
@@ -184,6 +185,8 @@ class _HomePage extends StatefulWidget {
 
 class _HomePageState extends State<_HomePage> {
   late final ConversationController _conversationCtrl;
+  late final ContactsController _contactsCtrl;
+  int _tabIndex = 0;
 
   @override
   void initState() {
@@ -191,11 +194,13 @@ class _HomePageState extends State<_HomePage> {
     _conversationCtrl = ConversationController(
       eventBridge: UIKitEventBridge.instance,
     );
+    _contactsCtrl = ContactsController();
   }
 
   @override
   void dispose() {
     _conversationCtrl.dispose();
+    _contactsCtrl.dispose();
     super.dispose();
   }
 
@@ -217,15 +222,18 @@ class _HomePageState extends State<_HomePage> {
             builder: (_) => ChatPage(
               controller: chatCtrl,
               title: title,
-              onPickImage: () async {
-                final picked = await ImagePicker().pickImage(
-                  source: ImageSource.gallery,
+              onPickImages: () async {
+                final picked = await ImagePicker().pickMultiImage(
+                  maxWidth: 1920,
+                  imageQuality: 80,
                 );
-                return picked?.path;
+                return picked.map((e) => e.path).toList();
               },
               onTakePhoto: () async {
                 final picked = await ImagePicker().pickImage(
                   source: ImageSource.camera,
+                  maxWidth: 1920,
+                  imageQuality: 80,
                 );
                 return picked?.path;
               },
@@ -241,6 +249,17 @@ class _HomePageState extends State<_HomePage> {
           ),
         )
         .then((_) => chatCtrl.dispose());
+  }
+
+  Future<void> _openFriendChat(FriendInfo friend) async {
+    final targetID = friend.userID ?? friend.friendUserID;
+    if (targetID == null || targetID.isEmpty) return;
+    final info = await OpenIM.iMManager.conversationManager.getOneConversation(
+      sourceID: targetID,
+      sessionType: ConversationType.single,
+    );
+    if (!mounted) return;
+    _openChat(info);
   }
 
   Future<({double latitude, double longitude, String description})?>
@@ -295,9 +314,79 @@ class _HomePageState extends State<_HomePage> {
 
   @override
   Widget build(BuildContext context) {
-    return ConversationListPage(
-      controller: _conversationCtrl,
-      onTapConversation: _openChat,
+    final theme = ChatThemeData.of(context);
+
+    return Scaffold(
+      body: IndexedStack(
+        index: _tabIndex,
+        children: [
+          ConversationListPage(
+            controller: _conversationCtrl,
+            onTapConversation: _openChat,
+          ),
+          ContactsPage(
+            controller: _contactsCtrl,
+            onTapFriend: _openFriendChat,
+          ),
+        ],
+      ),
+      bottomNavigationBar: DecoratedBox(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.dividerColor, width: 0.5),
+          ),
+        ),
+        child: BottomNavigationBar(
+          currentIndex: _tabIndex,
+          onTap: (index) => setState(() => _tabIndex = index),
+          backgroundColor: theme.inputBarBackground,
+          selectedItemColor: theme.primaryColor,
+          unselectedItemColor: theme.secondaryTextColor,
+          elevation: 0,
+          selectedFontSize: 11,
+          unselectedFontSize: 11,
+          items: [
+            BottomNavigationBarItem(
+              icon: ValueListenableBuilder<int>(
+                valueListenable: _conversationCtrl.totalUnread,
+                builder: (_, count, __) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.chat_bubble_outline_rounded),
+                    if (count > 0)
+                      Positioned(
+                        top: -4,
+                        right: -10,
+                        child: UnreadBadge(count: count),
+                      ),
+                  ],
+                ),
+              ),
+              activeIcon: ValueListenableBuilder<int>(
+                valueListenable: _conversationCtrl.totalUnread,
+                builder: (_, count, __) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.chat_bubble_rounded),
+                    if (count > 0)
+                      Positioned(
+                        top: -4,
+                        right: -10,
+                        child: UnreadBadge(count: count),
+                      ),
+                  ],
+                ),
+              ),
+              label: '消息',
+            ),
+            const BottomNavigationBarItem(
+              icon: Icon(Icons.contacts_outlined),
+              activeIcon: Icon(Icons.contacts_rounded),
+              label: '通讯录',
+            ),
+          ],
+        ),
+      ),
     );
   }
 }

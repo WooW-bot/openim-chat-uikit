@@ -41,6 +41,7 @@ class ChatController extends ChangeNotifier {
 
   final List<Message> _messages = [];
   final ValueNotifier<bool> isSending = ValueNotifier<bool>(false);
+  final ValueNotifier<int> scrollToBottomTick = ValueNotifier<int>(0);
 
   StreamSubscription<Message>? _newMsgSub;
   StreamSubscription<RevokedInfo>? _revokedSub;
@@ -147,15 +148,51 @@ class ChatController extends ChangeNotifier {
     String imagePath, {
     OfflinePushInfo? offlinePushInfo,
   }) async {
-    final cleanPath = imagePath.trim();
-    if (_disposed || cleanPath.isEmpty) return;
+    await sendImages([imagePath], offlinePushInfo: offlinePushInfo);
+  }
 
-    await _sendDraft(
-      () => OpenIM.iMManager.messageManager
-          .createImageMessageFromFullPath(imagePath: cleanPath),
-      offlinePushInfo: offlinePushInfo ??
-          OfflinePushInfo(title: 'New Message', desc: '[图片]'),
-    );
+  /// Inserts all selected image drafts into the list immediately, triggers a
+  /// single scroll-to-bottom, and then uploads/sends them sequentially.
+  Future<void> sendImages(
+    List<String> imagePaths, {
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanPaths = imagePaths
+        .map((p) => p.trim())
+        .where((p) => p.isNotEmpty)
+        .toList();
+    if (_disposed || cleanPaths.isEmpty) return;
+
+    final pushInfo =
+        offlinePushInfo ?? OfflinePushInfo(title: 'New Message', desc: '[图片]');
+    final drafts = <Message>[];
+
+    for (final path in cleanPaths) {
+      try {
+        final draft = await OpenIM.iMManager.messageManager
+            .createImageMessageFromFullPath(imagePath: path);
+        if (_disposed) return;
+        draft.status = MessageStatus.sending;
+        _messages.insert(0, draft);
+        drafts.add(draft);
+      } catch (e, stack) {
+        debugPrint('ChatController.sendImages draft failed: $e\n$stack');
+      }
+    }
+
+    if (drafts.isEmpty || _disposed) return;
+    _safeNotify();
+    scrollToBottomTick.value++;
+
+    isSending.value = true;
+    try {
+      for (final draft in drafts) {
+        if (_disposed) break;
+        await _uploadAndSendDraft(draft, offlinePushInfo: pushInfo);
+      }
+    } finally {
+      if (!_disposed) isSending.value = false;
+    }
   }
 
   Future<void> sendFile({
@@ -201,15 +238,29 @@ class ChatController extends ChangeNotifier {
     required OfflinePushInfo offlinePushInfo,
   }) async {
     isSending.value = true;
-    Message? draft;
     try {
-      draft = await createDraft();
+      final draft = await createDraft();
       if (_disposed) return;
 
       draft.status = MessageStatus.sending;
       _messages.insert(0, draft);
       _safeNotify();
+      scrollToBottomTick.value++;
 
+      await _uploadAndSendDraft(draft, offlinePushInfo: offlinePushInfo);
+    } catch (e, stack) {
+      debugPrint('ChatController._sendDraft failed: $e\n$stack');
+      if (!_disposed) _error = e;
+    } finally {
+      if (!_disposed) isSending.value = false;
+    }
+  }
+
+  Future<void> _uploadAndSendDraft(
+    Message draft, {
+    required OfflinePushInfo offlinePushInfo,
+  }) async {
+    try {
       final sent = await OpenIM.iMManager.messageManager.sendMessage(
         message: draft,
         userID: userID,
@@ -221,15 +272,11 @@ class ChatController extends ChangeNotifier {
       _replaceByClientMsgID(draft.clientMsgID, sent);
       _safeNotify();
     } catch (e, stack) {
-      debugPrint('ChatController._sendDraft failed: $e\n$stack');
+      debugPrint('ChatController._uploadAndSendDraft failed: $e\n$stack');
       if (_disposed) return;
       _error = e;
-      if (draft != null) {
-        draft.status = MessageStatus.failed;
-        _safeNotify();
-      }
-    } finally {
-      if (!_disposed) isSending.value = false;
+      draft.status = MessageStatus.failed;
+      _safeNotify();
     }
   }
 
@@ -351,6 +398,7 @@ class ChatController extends ChangeNotifier {
     _revokedSub?.cancel();
     _deletedSub?.cancel();
     isSending.dispose();
+    scrollToBottomTick.dispose();
     super.dispose();
   }
 }

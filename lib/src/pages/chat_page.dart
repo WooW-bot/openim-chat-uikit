@@ -15,6 +15,7 @@ class ChatPage extends StatefulWidget {
     required this.controller,
     required this.title,
     this.onPickImage,
+    this.onPickImages,
     this.onTakePhoto,
     this.onPickLocation,
     this.onPickFile,
@@ -27,6 +28,7 @@ class ChatPage extends StatefulWidget {
   final ChatController controller;
   final String title;
   final Future<String?> Function()? onPickImage;
+  final Future<List<String>> Function()? onPickImages;
   final Future<String?> Function()? onTakePhoto;
   final Future<({double latitude, double longitude, String description})?>
       Function()? onPickLocation;
@@ -47,7 +49,17 @@ class _ChatPageState extends State<ChatPage> {
   void initState() {
     super.initState();
     _scrollController.addListener(_onScroll);
+    widget.controller.scrollToBottomTick.addListener(_scrollToBottom);
     widget.controller.loadInitial();
+  }
+
+  void _scrollToBottom() {
+    if (!_scrollController.hasClients) return;
+    _scrollController.animateTo(
+      0,
+      duration: const Duration(milliseconds: 220),
+      curve: Curves.easeOut,
+    );
   }
 
   void _onScroll() {
@@ -60,6 +72,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     super.dispose();
@@ -186,9 +199,11 @@ class _ChatPageState extends State<ChatPage> {
               return ChatInputBar(
                 isSending: isSending,
                 onSend: widget.controller.sendText,
-                onPickImage: widget.onPickImage != null
-                    ? () => _pickAndSendImage(widget.onPickImage!)
-                    : null,
+                onPickImage: widget.onPickImages != null
+                    ? _pickAndSendImages
+                    : (widget.onPickImage != null
+                        ? () => _pickAndSendImage(widget.onPickImage!)
+                        : null),
                 onTakePhoto: widget.onTakePhoto != null
                     ? () => _pickAndSendImage(widget.onTakePhoto!)
                     : null,
@@ -237,6 +252,13 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _pickAndSendImages() async {
+    final paths = await widget.onPickImages!();
+    if (paths.isNotEmpty) {
+      await widget.controller.sendImages(paths);
+    }
+  }
+
   Future<void> _pickAndSendLocation() async {
     final loc = await widget.onPickLocation!();
     if (loc != null) {
@@ -260,10 +282,29 @@ class _ChatPageState extends State<ChatPage> {
 
   void _handleMessageTap(BuildContext context, Message msg) {
     if (msg.contentType == MessageType.picture) {
-      final url = msg.pictureElem?.sourcePicture?.url ??
-          msg.pictureElem?.snapshotPicture?.url;
-      if (url != null && url.isNotEmpty) {
-        ImageViewerPage.open(context, url);
+      // Build chronological gallery from all loaded picture messages.
+      final picMessages = widget.controller.messages.reversed
+          .where((m) => m.contentType == MessageType.picture)
+          .toList();
+      final items = picMessages.map((m) {
+        final url = m.pictureElem?.sourcePicture?.url ??
+            m.pictureElem?.snapshotPicture?.url ??
+            '';
+        return ImageViewerItem(
+          url: url,
+          thumbnailUrl: m.pictureElem?.snapshotPicture?.url,
+          localPath: m.pictureElem?.sourcePath,
+          heroTag: m.clientMsgID,
+        );
+      }).toList();
+      final idx = picMessages
+          .indexWhere((m) => m.clientMsgID == msg.clientMsgID);
+      if (items.isNotEmpty) {
+        ImageViewerPage.openGallery(
+          context,
+          items: items,
+          initialIndex: idx >= 0 ? idx : 0,
+        );
       }
     }
   }

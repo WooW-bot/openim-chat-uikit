@@ -1,9 +1,11 @@
 import 'dart:io';
 
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../utils/image_path_resolver.dart';
 import '../utils/message_formatter.dart';
 import 'wechat_avatar.dart';
 
@@ -155,79 +157,159 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  static Size _computePictureSize(PictureElem? elem) {
+    final w = (elem?.snapshotPicture?.width ?? elem?.sourcePicture?.width ?? 0)
+        .toDouble();
+    final h =
+        (elem?.snapshotPicture?.height ?? elem?.sourcePicture?.height ?? 0)
+            .toDouble();
+    if (w <= 0 || h <= 0) {
+      return const Size(160, 120);
+    }
+
+    const maxW = 180.0;
+    const maxH = 240.0;
+    const minSize = 80.0;
+
+    final scaleW = maxW / w;
+    final scaleH = maxH / h;
+    final scale = (scaleW < scaleH ? scaleW : scaleH).clamp(0.0, 1.0);
+    final displayW = (w * scale).clamp(minSize, maxW);
+    final displayH = (h * scale).clamp(minSize, maxH);
+    return Size(displayW, displayH);
+  }
+
   Widget _buildPicture(BuildContext context, ChatThemeData theme) {
-    final url = message.pictureElem?.snapshotPicture?.url ??
-        message.pictureElem?.sourcePicture?.url;
-    final localPath = message.pictureElem?.sourcePath;
+    final elem = message.pictureElem;
+    final size = _computePictureSize(elem);
+    final url = elem?.snapshotPicture?.url ?? elem?.sourcePicture?.url;
+    final resolvedLocal = ImagePathResolver.resolveExisting(elem?.sourcePath);
     final hasUrl = url != null && url.isNotEmpty;
-    final hasLocal = localPath != null && localPath.isNotEmpty;
+    final hasLocal = resolvedLocal != null;
     final dpr = MediaQuery.devicePixelRatioOf(context);
-    final cacheWidth = (180 * dpr).round();
+    final cacheWidth = (size.width * dpr).round();
 
     Widget? localImage;
     if (hasLocal) {
-      localImage = Image.file(
-        File(localPath),
+      localImage = ExtendedImage.file(
+        File(resolvedLocal),
+        width: size.width,
+        height: size.height,
         fit: BoxFit.cover,
         cacheWidth: cacheWidth,
         gaplessPlayback: true,
-        errorBuilder: (_, __, ___) =>
-            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
+        clearMemoryCacheIfFailed: true,
+        loadStateChanged: (state) {
+          if (state.extendedImageLoadState == LoadState.failed) {
+            state.imageProvider.evict();
+            return _mediaPlaceholder(
+              theme,
+              Icons.broken_image_outlined,
+              size.height,
+            );
+          }
+          return null;
+        },
       );
     }
 
     Widget image;
     if (hasUrl && hasLocal) {
-      // Keep local preview visible while remote thumbnail loads to avoid flashing a placeholder.
+      // Keep valid local preview visible while disk-cached remote loads.
       image = Stack(
-        fit: StackFit.passthrough,
+        fit: StackFit.expand,
         children: [
           localImage!,
-          Image.network(
+          ExtendedImage.network(
             url,
+            width: size.width,
+            height: size.height,
             fit: BoxFit.cover,
+            cache: true,
+            cacheRawData: true,
             cacheWidth: cacheWidth,
             gaplessPlayback: true,
-            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-              if (wasSynchronouslyLoaded || frame != null) return child;
+            clearMemoryCacheIfFailed: true,
+            loadStateChanged: (state) {
+              if (state.extendedImageLoadState == LoadState.completed) {
+                return null;
+              }
               return const SizedBox.shrink();
             },
-            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
           ),
         ],
       );
     } else if (hasUrl) {
-      image = Image.network(
+      image = ExtendedImage.network(
         url,
+        width: size.width,
+        height: size.height,
         fit: BoxFit.cover,
+        cache: true,
+        cacheRawData: true,
         cacheWidth: cacheWidth,
         gaplessPlayback: true,
-        loadingBuilder: (context, child, progress) {
-          if (progress == null) return child;
-          return _mediaPlaceholder(theme, Icons.image_outlined, 120);
+        clearMemoryCacheIfFailed: true,
+        handleLoadingProgress: true,
+        loadStateChanged: (state) {
+          switch (state.extendedImageLoadState) {
+            case LoadState.loading:
+              final progress = state.loadingProgress;
+              final ratio = progress?.expectedTotalBytes != null
+                  ? progress!.cumulativeBytesLoaded /
+                      progress.expectedTotalBytes!
+                  : null;
+              return ColoredBox(
+                color: theme.dividerColor.withValues(alpha: 0.45),
+                child: Center(
+                  child: SizedBox(
+                    width: 20,
+                    height: 20,
+                    child: CircularProgressIndicator(
+                      strokeWidth: 1.5,
+                      value: ratio,
+                      color: theme.secondaryTextColor,
+                    ),
+                  ),
+                ),
+              );
+            case LoadState.completed:
+              return null;
+            case LoadState.failed:
+              state.imageProvider.evict();
+              return _mediaPlaceholder(
+                theme,
+                Icons.broken_image_outlined,
+                size.height,
+              );
+          }
         },
-        errorBuilder: (_, __, ___) =>
-            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
       );
     } else if (hasLocal) {
       image = localImage!;
     } else {
-      image = _mediaPlaceholder(theme, Icons.image_outlined, 120);
+      image = _mediaPlaceholder(theme, Icons.image_outlined, size.height);
     }
 
-    return _mediaMargin(
-      ClipRRect(
-        borderRadius: BorderRadius.circular(theme.bubbleRadius),
-        child: ConstrainedBox(
-          constraints: const BoxConstraints(
-            maxWidth: 180,
-            maxHeight: 240,
-            minWidth: 80,
-            minHeight: 80,
-          ),
-          child: image,
-        ),
+    final radius = BorderRadius.circular(theme.bubbleRadius);
+    final clipped = Container(
+      width: size.width,
+      height: size.height,
+      decoration: BoxDecoration(
+        borderRadius: radius,
+        border: Border.all(color: theme.dividerColor, width: 0.5),
       ),
+      child: ClipRRect(
+        borderRadius: radius,
+        child: image,
+      ),
+    );
+
+    final heroTag = message.clientMsgID;
+    return _mediaMargin(
+      (heroTag != null && heroTag.isNotEmpty)
+          ? Hero(tag: heroTag, child: clipped)
+          : clipped,
     );
   }
 
