@@ -1,0 +1,17 @@
+.DS_Store
+**/.dart_tool/
+**/.packages
+**/build/
+**/coverage/
+**/*.iml
+**/.idea/
+**/.flutter-plugins
+**/.flutter-plugins-dependencies
+**/.gradle/
+**/.kotlin/
+**/.symlinks/
+**/Pods/
+**/xcuserdata/
+**/ephemeral/
+**/GeneratedPluginRegistrant.*
+**/pubspec.lock

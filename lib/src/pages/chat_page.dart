@@ -1,0 +1,256 @@
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
+
+import '../controllers/chat_controller.dart';
+import '../theme/chat_theme.dart';
+import '../widgets/chat_input_bar.dart';
+import '../widgets/message_bubble.dart';
+import 'image_viewer_page.dart';
+
+/// WeChat-style chat page powered by [ChatController].
+class ChatPage extends StatefulWidget {
+  const ChatPage({
+    super.key,
+    required this.controller,
+    required this.title,
+    this.onMessageLongPress,
+  });
+
+  final ChatController controller;
+  final String title;
+  final ValueChanged<Message>? onMessageLongPress;
+
+  @override
+  State<ChatPage> createState() => _ChatPageState();
+}
+
+class _ChatPageState extends State<ChatPage> {
+  final ScrollController _scrollController = ScrollController();
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollController.addListener(_onScroll);
+    widget.controller.loadInitial();
+  }
+
+  void _onScroll() {
+    if (!_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    if (pos.pixels >= pos.maxScrollExtent - 160) {
+      widget.controller.loadMore();
+    }
+  }
+
+  @override
+  void dispose() {
+    _scrollController.removeListener(_onScroll);
+    _scrollController.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ChatThemeData.of(context);
+
+    return Scaffold(
+      backgroundColor: theme.pageBackground,
+      appBar: AppBar(
+        backgroundColor: theme.pageBackground,
+        foregroundColor: theme.primaryTextColor,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
+        title: Text(
+          widget.title,
+          style: TextStyle(
+            color: theme.primaryTextColor,
+            fontSize: 17,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(0.5),
+          child: ColoredBox(
+            color: theme.dividerColor,
+            child: const SizedBox(height: 0.5, width: double.infinity),
+          ),
+        ),
+      ),
+      body: GestureDetector(
+        onTap: () => FocusScope.of(context).unfocus(),
+        child: Column(
+          children: [
+            Expanded(
+            child: ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) {
+                final messages = widget.controller.messages;
+                if (widget.controller.isLoading && messages.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
+
+                return ListView.builder(
+                  controller: _scrollController,
+                  reverse: true,
+                  padding: const EdgeInsets.symmetric(vertical: 8),
+                  itemCount: messages.length +
+                      (widget.controller.isLoadingMore ? 1 : 0),
+                  itemBuilder: (context, index) {
+                    if (index >= messages.length) {
+                      return const Padding(
+                        padding: EdgeInsets.symmetric(vertical: 12),
+                        child: Center(
+                          child: SizedBox(
+                            width: 18,
+                            height: 18,
+                            child: CircularProgressIndicator(strokeWidth: 2),
+                          ),
+                        ),
+                      );
+                    }
+
+                    final msg = messages[index];
+                    final isSelf = widget.controller.isSelf(msg);
+                    final isGroup = widget.controller.groupID != null &&
+                        widget.controller.groupID!.isNotEmpty;
+                    final showTime = _shouldShowTime(messages, index);
+                    final bubble = MessageBubble(
+                      key: msg.clientMsgID != null
+                          ? ValueKey(msg.clientMsgID)
+                          : null,
+                      message: msg,
+                      isSelf: isSelf,
+                      showSenderName: isGroup && !isSelf,
+                      onTap: () => _handleMessageTap(context, msg),
+                      onRetry: () => widget.controller.retrySend(msg),
+                      onLongPress: () {
+                        if (widget.onMessageLongPress != null) {
+                          widget.onMessageLongPress!(msg);
+                        } else {
+                          _showDefaultActions(context, msg, isSelf);
+                        }
+                      },
+                    );
+
+                    if (!showTime) return bubble;
+                    return Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        Padding(
+                          padding: const EdgeInsets.only(top: 12, bottom: 4),
+                          child: Text(
+                            _formatMessageTime(msg.sendTime),
+                            style: TextStyle(
+                              color: theme.secondaryTextColor,
+                              fontSize: 11,
+                            ),
+                          ),
+                        ),
+                        bubble,
+                      ],
+                    );
+                  },
+                );
+              },
+            ),
+          ),
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.controller.isSending,
+            builder: (context, isSending, _) {
+              return ChatInputBar(
+                isSending: isSending,
+                onSend: widget.controller.sendText,
+              );
+            },
+          ),
+        ],
+      ),
+      ),
+    );
+  }
+
+  static bool _shouldShowTime(List<Message> messages, int index) {
+    final current = messages[index].sendTime ?? 0;
+    if (current <= 0) return false;
+    // messages is newest-first: index + 1 is the previous chronological message.
+    if (index == messages.length - 1) return true;
+    final prev = messages[index + 1].sendTime ?? 0;
+    return (current - prev).abs() > 5 * 60 * 1000;
+  }
+
+  static String _formatMessageTime(int? millis) {
+    if (millis == null || millis <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+    final now = DateTime.now();
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
+      return '$hh:$mm';
+    }
+    final month = dt.month.toString().padLeft(2, '0');
+    final day = dt.day.toString().padLeft(2, '0');
+    return '$month/$day $hh:$mm';
+  }
+
+  void _handleMessageTap(BuildContext context, Message msg) {
+    if (msg.contentType == MessageType.picture) {
+      final url = msg.pictureElem?.sourcePicture?.url ??
+          msg.pictureElem?.snapshotPicture?.url;
+      if (url != null && url.isNotEmpty) {
+        ImageViewerPage.open(context, url);
+      }
+    }
+  }
+
+  void _showDefaultActions(BuildContext context, Message msg, bool isSelf) {
+    final copyText = switch (msg.contentType) {
+      MessageType.text => msg.textElem?.content,
+      MessageType.atText => msg.atTextElem?.text,
+      MessageType.quote => msg.quoteElem?.text,
+      _ => null,
+    };
+    final canRevoke =
+        isSelf && msg.contentType != MessageType.revokeMessageNotification;
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetContext) {
+        return SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (copyText != null && copyText.isNotEmpty)
+                ListTile(
+                  leading: const Icon(Icons.copy_outlined),
+                  title: const Text('复制'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    Clipboard.setData(ClipboardData(text: copyText));
+                  },
+                ),
+              if (canRevoke)
+                ListTile(
+                  leading: const Icon(Icons.undo_outlined),
+                  title: const Text('撤回'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    widget.controller.revokeMessage(msg);
+                  },
+                ),
+              ListTile(
+                leading: const Icon(Icons.delete_outline),
+                title: const Text('删除'),
+                onTap: () {
+                  Navigator.pop(sheetContext);
+                  widget.controller.deleteMessage(msg);
+                },
+              ),
+            ],
+          ),
+        );
+      },
+    );
+  }
+}

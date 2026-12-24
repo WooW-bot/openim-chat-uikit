@@ -1,0 +1,624 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
+
+import '../theme/chat_theme.dart';
+import '../utils/message_formatter.dart';
+import 'wechat_avatar.dart';
+
+/// WeChat-style chat bubble supporting text, media cards, system tips,
+/// optional group sender nickname, and send-status indicators.
+class MessageBubble extends StatelessWidget {
+  const MessageBubble({
+    super.key,
+    required this.message,
+    required this.isSelf,
+    this.showSenderName = false,
+    this.onTap,
+    this.onLongPress,
+    this.onRetry,
+  });
+
+  final Message message;
+  final bool isSelf;
+  final bool showSenderName;
+  final VoidCallback? onTap;
+  final VoidCallback? onLongPress;
+  final VoidCallback? onRetry;
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ChatThemeData.of(context);
+
+    if (message.contentType == MessageType.typing) {
+      return const SizedBox.shrink();
+    }
+
+    if (MessageFormatter.isNotification(message)) {
+      final tip = MessageFormatter.formatNotification(message, isSelf: isSelf);
+      if (tip.isEmpty) return const SizedBox.shrink();
+      return Padding(
+        padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
+        child: Center(
+          child: Text(
+            tip,
+            textAlign: TextAlign.center,
+            style: TextStyle(
+              color: theme.secondaryTextColor,
+              fontSize: 12,
+            ),
+          ),
+        ),
+      );
+    }
+
+    final contentWidget = _buildContent(theme);
+    if (contentWidget == null) return const SizedBox.shrink();
+
+    final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.7;
+    final avatar = WeChatAvatar(
+      url: message.senderFaceUrl,
+      name: message.senderNickname,
+      size: 40,
+    );
+
+    final content = GestureDetector(
+      onTap: onTap,
+      onLongPress: onLongPress,
+      child: ConstrainedBox(
+        constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+        child: contentWidget,
+      ),
+    );
+
+    final senderName = message.senderNickname?.trim();
+    final bubbleColumn = (showSenderName &&
+            !isSelf &&
+            senderName != null &&
+            senderName.isNotEmpty)
+        ? Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.only(left: 10, bottom: 3),
+                child: Text(
+                  senderName,
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 11,
+                  ),
+                ),
+              ),
+              content,
+            ],
+          )
+        : content;
+
+    final statusIndicator = isSelf ? _buildStatus(theme) : null;
+
+    return Padding(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+      child: Row(
+        mainAxisAlignment:
+            isSelf ? MainAxisAlignment.end : MainAxisAlignment.start,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (!isSelf) ...[
+            avatar,
+            const SizedBox(width: 4),
+          ],
+          if (statusIndicator != null) ...[
+            Padding(
+              padding: const EdgeInsets.only(right: 4, top: 10),
+              child: statusIndicator,
+            ),
+          ],
+          Flexible(child: bubbleColumn),
+          if (isSelf) ...[
+            const SizedBox(width: 4),
+            avatar,
+          ],
+        ],
+      ),
+    );
+  }
+
+  Widget? _buildContent(ChatThemeData theme) {
+    switch (message.contentType) {
+      case MessageType.picture:
+        return _buildPicture(theme);
+      case MessageType.video:
+        return _buildVideo(theme);
+      case MessageType.voice:
+        return _buildVoice(theme);
+      case MessageType.file:
+        return _buildFileCard(theme);
+      case MessageType.location:
+        return _buildLocationCard(theme);
+      case MessageType.card:
+        return _buildContactCard(theme);
+      case MessageType.merger:
+        return _buildMergerCard(theme);
+      default:
+        final text = MessageFormatter.bubbleText(message);
+        if (text.trim().isEmpty) return null;
+        return _textBox(theme, text);
+    }
+  }
+
+  Widget _mediaMargin(Widget child) {
+    return Padding(
+      padding: EdgeInsets.only(left: isSelf ? 0 : 6, right: isSelf ? 6 : 0),
+      child: child,
+    );
+  }
+
+  Widget _buildPicture(ChatThemeData theme) {
+    final url = message.pictureElem?.snapshotPicture?.url ??
+        message.pictureElem?.sourcePicture?.url;
+    return _mediaMargin(
+      ClipRRect(
+        borderRadius: BorderRadius.circular(theme.bubbleRadius),
+        child: SizedBox(
+          width: 180,
+          height: (url == null || url.isEmpty) ? 120 : null,
+          child: (url != null && url.isNotEmpty)
+              ? Image.network(
+                  url,
+                  width: 180,
+                  fit: BoxFit.cover,
+                  loadingBuilder: (context, child, progress) {
+                    if (progress == null) return child;
+                    return _mediaPlaceholder(theme, Icons.image_outlined, 120);
+                  },
+                  errorBuilder: (_, __, ___) =>
+                      _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
+                )
+              : _mediaPlaceholder(theme, Icons.image_outlined, 120),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVideo(ChatThemeData theme) {
+    final elem = message.videoElem;
+    final url = elem?.snapshotUrl;
+    final duration = MessageFormatter.formatDuration(elem?.duration);
+
+    return _mediaMargin(
+      ClipRRect(
+        borderRadius: BorderRadius.circular(theme.bubbleRadius),
+        child: SizedBox(
+          width: 180,
+          height: 120,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              (url != null && url.isNotEmpty)
+                  ? Image.network(
+                      url,
+                      fit: BoxFit.cover,
+                      errorBuilder: (_, __, ___) => const ColoredBox(
+                        color: Color(0xFF222222),
+                      ),
+                    )
+                  : const ColoredBox(color: Color(0xFF222222)),
+              const ColoredBox(color: Color(0x26000000)),
+              Center(
+                child: Container(
+                  width: 42,
+                  height: 42,
+                  decoration: BoxDecoration(
+                    color: Colors.black.withValues(alpha: 0.45),
+                    shape: BoxShape.circle,
+                    border: Border.all(color: Colors.white70, width: 1.5),
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 28,
+                  ),
+                ),
+              ),
+              if (duration.isNotEmpty)
+                Positioned(
+                  right: 6,
+                  bottom: 6,
+                  child: Container(
+                    padding:
+                        const EdgeInsets.symmetric(horizontal: 5, vertical: 1),
+                    decoration: BoxDecoration(
+                      color: Colors.black.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      duration,
+                      style: const TextStyle(color: Colors.white, fontSize: 10),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildVoice(ChatThemeData theme) {
+    final secs = message.soundElem?.duration ?? 0;
+    final label = secs > 0 ? '$secs"' : '语音';
+    final extraWidth = (secs.clamp(0, 60) * 1.8);
+    final textColor = isSelf ? theme.selfTextColor : theme.peerTextColor;
+
+    final body = SizedBox(
+      width: 64 + extraWidth,
+      child: Row(
+        mainAxisAlignment:
+            isSelf ? MainAxisAlignment.end : MainAxisAlignment.start,
+        children: isSelf
+            ? [
+                Text(label, style: TextStyle(color: textColor, fontSize: 14)),
+                const SizedBox(width: 6),
+                Icon(Icons.graphic_eq_rounded, color: textColor, size: 18),
+              ]
+            : [
+                Icon(Icons.graphic_eq_rounded, color: textColor, size: 18),
+                const SizedBox(width: 6),
+                Text(label, style: TextStyle(color: textColor, fontSize: 14)),
+              ],
+      ),
+    );
+
+    return _tailedBubble(theme, body);
+  }
+
+  Widget _buildFileCard(ChatThemeData theme) {
+    final elem = message.fileElem;
+    final name = elem?.fileName?.trim().isNotEmpty == true
+        ? elem!.fileName!
+        : '未知文件';
+    final size = MessageFormatter.formatFileSize(elem?.fileSize);
+
+    return _cardShell(
+      theme,
+      width: 230,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    name,
+                    maxLines: 2,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 14,
+                      height: 1.3,
+                    ),
+                  ),
+                  if (size.isNotEmpty) ...[
+                    const SizedBox(height: 6),
+                    Text(
+                      size,
+                      style: TextStyle(
+                        color: theme.secondaryTextColor,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            const SizedBox(width: 10),
+            Container(
+              width: 42,
+              height: 46,
+              decoration: BoxDecoration(
+                color: const Color(0xFFFF8F1F).withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: const Icon(
+                Icons.insert_drive_file_rounded,
+                color: Color(0xFFFF8F1F),
+                size: 26,
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildLocationCard(ChatThemeData theme) {
+    final loc = MessageFormatter.parseLocation(message.locationElem?.description);
+
+    return _cardShell(
+      theme,
+      width: 220,
+      child: Padding(
+        padding: const EdgeInsets.all(12),
+        child: Row(
+          children: [
+            Container(
+              width: 38,
+              height: 38,
+              decoration: BoxDecoration(
+                color: theme.primaryColor.withValues(alpha: 0.14),
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Icon(
+                Icons.location_on_rounded,
+                color: theme.primaryColor,
+                size: 22,
+              ),
+            ),
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    loc.title,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 14,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (loc.subtitle != null) ...[
+                    const SizedBox(height: 3),
+                    Text(
+                      loc.subtitle!,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.secondaryTextColor,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _buildContactCard(ChatThemeData theme) {
+    final elem = message.cardElem;
+    final nick = elem?.nickname?.trim() ?? '';
+    final uid = elem?.userID?.trim() ?? '';
+    final name = nick.isNotEmpty ? nick : (uid.isNotEmpty ? uid : '未知用户');
+
+    return _cardShell(
+      theme,
+      width: 210,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Row(
+              children: [
+                WeChatAvatar(url: elem?.faceURL, name: name, size: 38),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Text(
+                    name,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 15,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              '个人名片',
+              style: TextStyle(color: theme.secondaryTextColor, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildMergerCard(ChatThemeData theme) {
+    final elem = message.mergeElem;
+    final title = elem?.title?.trim().isNotEmpty == true ? elem!.title! : '聊天记录';
+    final abstracts = (elem?.abstractList ?? const <String>[]).take(3).toList();
+
+    return _cardShell(
+      theme,
+      width: 230,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(
+                  title,
+                  maxLines: 1,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.primaryTextColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+                if (abstracts.isNotEmpty) const SizedBox(height: 4),
+                for (final line in abstracts)
+                  Text(
+                    line,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.secondaryTextColor,
+                      fontSize: 12,
+                      height: 1.35,
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 5),
+            child: Text(
+              '聊天记录',
+              style: TextStyle(color: theme.secondaryTextColor, fontSize: 11),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _cardShell(
+    ChatThemeData theme, {
+    required double width,
+    required Widget child,
+  }) {
+    return _mediaMargin(
+      Container(
+        width: width,
+        decoration: BoxDecoration(
+          color: theme.surfaceColor,
+          borderRadius: BorderRadius.circular(theme.bubbleRadius),
+          border: Border.all(color: theme.dividerColor, width: 0.5),
+        ),
+        child: child,
+      ),
+    );
+  }
+
+  Widget _mediaPlaceholder(ChatThemeData theme, IconData icon, double height) {
+    return Container(
+      height: height,
+      color: theme.dividerColor.withValues(alpha: 0.55),
+      child: Center(
+        child: Icon(icon, color: theme.secondaryTextColor, size: 32),
+      ),
+    );
+  }
+
+  Widget _textBox(ChatThemeData theme, String text) {
+    return _tailedBubble(
+      theme,
+      Text(
+        text,
+        style: TextStyle(
+          color: isSelf ? theme.selfTextColor : theme.peerTextColor,
+          fontSize: 15,
+          height: 1.35,
+        ),
+      ),
+    );
+  }
+
+  Widget _tailedBubble(ChatThemeData theme, Widget child) {
+    final color = isSelf ? theme.selfBubbleColor : theme.peerBubbleColor;
+    final tail = CustomPaint(
+      size: const Size(6, 12),
+      painter: _BubbleTailPainter(color: color, isSelf: isSelf),
+    );
+
+    final box = Flexible(
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+        decoration: BoxDecoration(
+          color: color,
+          borderRadius: BorderRadius.circular(theme.bubbleRadius),
+        ),
+        child: child,
+      ),
+    );
+
+    return Row(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment: CrossAxisAlignment.start,
+      children: isSelf
+          ? [box, Padding(padding: const EdgeInsets.only(top: 14), child: tail)]
+          : [Padding(padding: const EdgeInsets.only(top: 14), child: tail), box],
+    );
+  }
+
+  Widget? _buildStatus(ChatThemeData theme) {
+    switch (message.status) {
+      case MessageStatus.sending:
+        return SizedBox(
+          width: 14,
+          height: 14,
+          child: CircularProgressIndicator(
+            strokeWidth: 1.8,
+            color: theme.secondaryTextColor,
+          ),
+        );
+      case MessageStatus.failed:
+        return GestureDetector(
+          onTap: onRetry,
+          child: Icon(
+            Icons.error,
+            size: 18,
+            color: theme.dangerColor,
+          ),
+        );
+      default:
+        return null;
+    }
+  }
+}
+
+class _BubbleTailPainter extends CustomPainter {
+  const _BubbleTailPainter({required this.color, required this.isSelf});
+
+  final Color color;
+  final bool isSelf;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final paint = Paint()..color = color;
+    final path = Path();
+    if (isSelf) {
+      path
+        ..moveTo(0, 0)
+        ..lineTo(size.width, size.height / 2)
+        ..lineTo(0, size.height)
+        ..close();
+    } else {
+      path
+        ..moveTo(size.width, 0)
+        ..lineTo(0, size.height / 2)
+        ..lineTo(size.width, size.height)
+        ..close();
+    }
+    canvas.drawPath(path, paint);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BubbleTailPainter oldDelegate) {
+    return oldDelegate.color != color || oldDelegate.isSelf != isSelf;
+  }
+}

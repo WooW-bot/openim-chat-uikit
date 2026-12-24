@@ -1,0 +1,22 @@
+PODS:
+  - Flutter (1.0.0)
+  - openim_ffi (0.0.1):
+    - Flutter
+
+DEPENDENCIES:
+  - Flutter (from `Flutter`)
+  - openim_ffi (from `.symlinks/plugins/openim_ffi/ios`)
+
+EXTERNAL SOURCES:
+  Flutter:
+    :path: Flutter
+  openim_ffi:
+    :path: ".symlinks/plugins/openim_ffi/ios"
+
+SPEC CHECKSUMS:
+  Flutter: 71a624a5bc0c04062bf19101d501e466baf2fb47
+  openim_ffi: 9555bb9e9cb185652dbc9fe292d6a5d22e9df7d8
+
+PODFILE CHECKSUM: 3ba3a73b1b12adcf321a227a745625fe0888cc82
+
+COCOAPODS: 1.16.2

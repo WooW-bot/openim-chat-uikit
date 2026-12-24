@@ -1,0 +1,122 @@
+import 'dart:async';
+
+import 'package:flutter/foundation.dart';
+import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
+
+import '../event_bridge.dart';
+
+/// Pure [ChangeNotifier] controller for the conversation list.
+///
+/// Zero external state-management dependencies. Listen to [totalUnread] with
+/// a [ValueListenableBuilder] when only the unread badge needs to rebuild.
+class ConversationController extends ChangeNotifier {
+  ConversationController({UIKitEventBridge? eventBridge}) {
+    if (eventBridge != null) {
+      _convSub = eventBridge.conversationsChanged.listen(upsertConversations);
+      _unreadSub = eventBridge.totalUnreadChanged.listen((count) {
+        if (!_disposed) totalUnread.value = count;
+      });
+    }
+  }
+
+  final List<ConversationInfo> _conversations = [];
+  final ValueNotifier<int> totalUnread = ValueNotifier<int>(0);
+
+  StreamSubscription<List<ConversationInfo>>? _convSub;
+  StreamSubscription<int>? _unreadSub;
+
+  bool _isLoading = false;
+  bool _disposed = false;
+  Object? _error;
+
+  List<ConversationInfo> get conversations => List.unmodifiable(_conversations);
+  bool get isLoading => _isLoading;
+  Object? get error => _error;
+
+  Future<void> load() async {
+    if (_disposed) return;
+    _isLoading = true;
+    _error = null;
+    _safeNotify();
+
+    try {
+      final list =
+          await OpenIM.iMManager.conversationManager.getAllConversationList();
+      if (_disposed) return;
+      _conversations
+        ..clear()
+        ..addAll(list);
+      _sortAndRecalc();
+    } catch (e) {
+      if (_disposed) return;
+      _error = e;
+    } finally {
+      if (!_disposed) {
+        _isLoading = false;
+        _safeNotify();
+      }
+    }
+  }
+
+  /// Inserts or updates conversations pushed by the SDK listener.
+  void upsertConversations(List<ConversationInfo> updated) {
+    if (_disposed || updated.isEmpty) return;
+    for (final item in updated) {
+      final idx = _conversations
+          .indexWhere((c) => c.conversationID == item.conversationID);
+      if (idx >= 0) {
+        _conversations[idx] = item;
+      } else {
+        _conversations.add(item);
+      }
+    }
+    _sortAndRecalc();
+    _safeNotify();
+  }
+
+  Future<void> markRead(String conversationID) async {
+    await OpenIM.iMManager.conversationManager
+        .markConversationMessageAsRead(conversationID: conversationID);
+    if (_disposed) return;
+    final idx =
+        _conversations.indexWhere((c) => c.conversationID == conversationID);
+    if (idx >= 0 && _conversations[idx].unreadCount != 0) {
+      _conversations[idx].unreadCount = 0;
+      _recalcUnread();
+      _safeNotify();
+    }
+  }
+
+  void _sortAndRecalc() {
+    _conversations.sort((a, b) {
+      final pinA = (a.isPinned ?? false) ? 1 : 0;
+      final pinB = (b.isPinned ?? false) ? 1 : 0;
+      if (pinA != pinB) return pinB.compareTo(pinA);
+      final timeA = a.latestMsgSendTime ?? 0;
+      final timeB = b.latestMsgSendTime ?? 0;
+      return timeB.compareTo(timeA);
+    });
+    _recalcUnread();
+  }
+
+  void _recalcUnread() {
+    var sum = 0;
+    for (final c in _conversations) {
+      sum += c.unreadCount;
+    }
+    totalUnread.value = sum;
+  }
+
+  void _safeNotify() {
+    if (!_disposed) notifyListeners();
+  }
+
+  @override
+  void dispose() {
+    _disposed = true;
+    _convSub?.cancel();
+    _unreadSub?.cancel();
+    totalUnread.dispose();
+    super.dispose();
+  }
+}

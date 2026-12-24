@@ -1,0 +1,22 @@
+name: openim_chat_uikit
+description: WeChat-style Flutter UI kit for OpenIM backed by flutter_openim_sdk_rust. Zero GetX / heavy state-management dependencies.
+version: 0.1.0
+publish_to: none
+
+environment:
+  sdk: ">=3.3.0 <4.0.0"
+  flutter: ">=3.19.0"
+
+dependencies:
+  flutter:
+    sdk: flutter
+  flutter_openim_sdk_rust:
+    path: ../openim-sdk-flutter-rust
+
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+  flutter_lints: ^5.0.0
+
+flutter:
+  uses-material-design: true
