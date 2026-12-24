@@ -194,7 +194,7 @@ class _HomePageState extends State<_HomePage> {
     _conversationCtrl = ConversationController(
       eventBridge: UIKitEventBridge.instance,
     );
-    _contactsCtrl = ContactsController();
+    _contactsCtrl = ContactsController(eventBridge: UIKitEventBridge.instance);
   }
 
   @override
@@ -327,6 +327,10 @@ class _HomePageState extends State<_HomePage> {
           ContactsPage(
             controller: _contactsCtrl,
             onTapFriend: _openFriendChat,
+            onSearchTap: () {},
+            onAddTap: () {},
+            onTapNewFriends: () {},
+            onTapGroups: () {},
           ),
         ],
       ),

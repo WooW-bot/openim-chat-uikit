@@ -19,6 +19,13 @@ class UIKitEventBridge {
   final _newMessages = StreamController<Message>.broadcast();
   final _revokedMessages = StreamController<RevokedInfo>.broadcast();
   final _deletedMessages = StreamController<Message>.broadcast();
+  final _friendAdded = StreamController<FriendInfo>.broadcast();
+  final _friendDeleted = StreamController<FriendInfo>.broadcast();
+  final _friendInfoChanged = StreamController<FriendInfo>.broadcast();
+  final _blackAdded = StreamController<BlacklistInfo>.broadcast();
+  final _blackDeleted = StreamController<BlacklistInfo>.broadcast();
+  final _friendApplicationAdded =
+      StreamController<FriendApplicationInfo>.broadcast();
 
   bool _installed = false;
 
@@ -30,6 +37,13 @@ class UIKitEventBridge {
   Stream<Message> get newMessages => _newMessages.stream;
   Stream<RevokedInfo> get revokedMessages => _revokedMessages.stream;
   Stream<Message> get deletedMessages => _deletedMessages.stream;
+  Stream<FriendInfo> get friendAdded => _friendAdded.stream;
+  Stream<FriendInfo> get friendDeleted => _friendDeleted.stream;
+  Stream<FriendInfo> get friendInfoChanged => _friendInfoChanged.stream;
+  Stream<BlacklistInfo> get blackAdded => _blackAdded.stream;
+  Stream<BlacklistInfo> get blackDeleted => _blackDeleted.stream;
+  Stream<FriendApplicationInfo> get friendApplicationAdded =>
+      _friendApplicationAdded.stream;
 
   /// Registers SDK listeners on [OpenIM.iMManager]. Safe to call multiple times.
   Future<void> install() async {
@@ -72,6 +86,30 @@ class UIKitEventBridge {
           },
         ),
       ),
+      OpenIM.iMManager.friendshipManager.setFriendshipListener(
+        OnFriendshipListener(
+          onFriendAdded: (info) {
+            if (!_friendAdded.isClosed) _friendAdded.add(info);
+          },
+          onFriendDeleted: (info) {
+            if (!_friendDeleted.isClosed) _friendDeleted.add(info);
+          },
+          onFriendInfoChanged: (info) {
+            if (!_friendInfoChanged.isClosed) _friendInfoChanged.add(info);
+          },
+          onBlackAdded: (info) {
+            if (!_blackAdded.isClosed) _blackAdded.add(info);
+          },
+          onBlackDeleted: (info) {
+            if (!_blackDeleted.isClosed) _blackDeleted.add(info);
+          },
+          onFriendApplicationAdded: (info) {
+            if (!_friendApplicationAdded.isClosed) {
+              _friendApplicationAdded.add(info);
+            }
+          },
+        ),
+      ),
     ]);
   }
 
@@ -84,6 +122,12 @@ class UIKitEventBridge {
       _newMessages.close(),
       _revokedMessages.close(),
       _deletedMessages.close(),
+      _friendAdded.close(),
+      _friendDeleted.close(),
+      _friendInfoChanged.close(),
+      _blackAdded.close(),
+      _blackDeleted.close(),
+      _friendApplicationAdded.close(),
     ]);
   }
 }
