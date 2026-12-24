@@ -42,6 +42,7 @@ class ChatController extends ChangeNotifier {
   final List<Message> _messages = [];
   final ValueNotifier<bool> isSending = ValueNotifier<bool>(false);
   final ValueNotifier<int> scrollToBottomTick = ValueNotifier<int>(0);
+  final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
 
   StreamSubscription<Message>? _newMsgSub;
   StreamSubscription<RevokedInfo>? _revokedSub;
@@ -130,6 +131,13 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  void setQuoteMessage(Message? message) {
+    if (_disposed) return;
+    quotingMessage.value = message;
+  }
+
+  void clearQuoteMessage() => setQuoteMessage(null);
+
   Future<void> sendText(
     String text, {
     OfflinePushInfo? offlinePushInfo,
@@ -137,8 +145,16 @@ class ChatController extends ChangeNotifier {
     final trimmed = text.trim();
     if (_disposed || trimmed.isEmpty) return;
 
+    final quote = quotingMessage.value;
+    if (quote != null) quotingMessage.value = null;
+
     await _sendDraft(
-      () => OpenIM.iMManager.messageManager.createTextMessage(text: trimmed),
+      () => quote != null
+          ? OpenIM.iMManager.messageManager.createQuoteMessage(
+              text: trimmed,
+              quoteMsg: quote,
+            )
+          : OpenIM.iMManager.messageManager.createTextMessage(text: trimmed),
       offlinePushInfo: offlinePushInfo ??
           OfflinePushInfo(title: 'New Message', desc: trimmed),
     );
@@ -399,6 +415,7 @@ class ChatController extends ChangeNotifier {
     _deletedSub?.cancel();
     isSending.dispose();
     scrollToBottomTick.dispose();
+    quotingMessage.dispose();
     super.dispose();
   }
 }

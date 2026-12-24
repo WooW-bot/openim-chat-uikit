@@ -143,11 +143,59 @@ class MessageBubble extends StatelessWidget {
         return _buildContactCard(theme);
       case MessageType.merger:
         return _buildMergerCard(theme);
+      case MessageType.quote:
+        return _buildQuote(theme);
       default:
         final text = MessageFormatter.bubbleText(message);
         if (text.trim().isEmpty) return null;
         return _textBox(theme, text);
     }
+  }
+
+  Widget? _buildQuote(ChatThemeData theme) {
+    final text = message.quoteElem?.text ?? '';
+    if (text.trim().isEmpty) return null;
+    final quoted = message.quoteElem?.quoteMessage;
+    final quotedNick = quoted?.senderNickname?.trim() ?? '';
+    final quotedBody = quoted != null ? MessageFormatter.bubbleText(quoted) : '';
+    final quoteLabel = [
+      if (quotedNick.isNotEmpty) quotedNick,
+      if (quotedBody.isNotEmpty) quotedBody,
+    ].join('：');
+
+    return Column(
+      mainAxisSize: MainAxisSize.min,
+      crossAxisAlignment:
+          isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
+      children: [
+        _textBox(theme, text),
+        if (quoteLabel.isNotEmpty) ...[
+          const SizedBox(height: 4),
+          Padding(
+            padding: EdgeInsets.only(
+              left: isSelf ? 0 : 6,
+              right: isSelf ? 6 : 0,
+            ),
+            child: Container(
+              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+              decoration: BoxDecoration(
+                color: theme.dividerColor.withValues(alpha: 0.65),
+                borderRadius: BorderRadius.circular(4),
+              ),
+              child: Text(
+                quoteLabel,
+                maxLines: 2,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.secondaryTextColor,
+                  fontSize: 12,
+                ),
+              ),
+            ),
+          ),
+        ],
+      ],
+    );
   }
 
   Widget _mediaMargin(Widget child) {

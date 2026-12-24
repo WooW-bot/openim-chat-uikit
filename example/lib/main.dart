@@ -251,6 +251,18 @@ class _HomePageState extends State<_HomePage> {
                 if (path == null || path.isEmpty) return null;
                 return (path: path, name: file!.name);
               },
+              onTapCard: (card) {
+                final uid = card.userID ?? '';
+                if (uid.isEmpty) return;
+                _openUserProfile(
+                  FriendInfo(
+                    userID: uid,
+                    friendUserID: uid,
+                    nickname: card.nickname,
+                    faceURL: card.faceURL,
+                  ),
+                );
+              },
               onMoreTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(

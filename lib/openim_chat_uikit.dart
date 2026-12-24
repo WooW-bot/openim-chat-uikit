@@ -15,6 +15,7 @@ export 'src/pages/friend_requests_page.dart';
 export 'src/pages/group_list_page.dart';
 export 'src/pages/image_viewer_page.dart';
 export 'src/pages/me_page.dart';
+export 'src/pages/merged_messages_page.dart';
 export 'src/pages/user_profile_page.dart';
 export 'src/theme/chat_theme.dart';
 export 'src/utils/image_path_resolver.dart';

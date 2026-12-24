@@ -2,10 +2,8 @@ import 'package:flutter/material.dart';
 
 import '../theme/chat_theme.dart';
 
-/// WeChat-style `#F7F7F7` bottom input bar.
-///
-/// Displays a green send button when text is non-empty, otherwise swaps to a
-/// `+` button that opens the attachment tray when any panel callback is set.
+/// WeChat-style `#F7F7F7` bottom input bar with quote preview strip, built-in
+/// emoji panel, and 4-column attachment tray (`照片/拍摄/位置/文件`).
 class ChatInputBar extends StatefulWidget {
   const ChatInputBar({
     super.key,
@@ -16,6 +14,8 @@ class ChatInputBar extends StatefulWidget {
     this.onPickFile,
     this.onVoiceTap,
     this.onEmojiTap,
+    this.quotingText,
+    this.onCancelQuote,
     this.isSending = false,
     this.hintText = '',
   });
@@ -27,6 +27,8 @@ class ChatInputBar extends StatefulWidget {
   final VoidCallback? onPickFile;
   final VoidCallback? onVoiceTap;
   final VoidCallback? onEmojiTap;
+  final String? quotingText;
+  final VoidCallback? onCancelQuote;
   final bool isSending;
   final String hintText;
 
@@ -34,11 +36,24 @@ class ChatInputBar extends StatefulWidget {
   State<ChatInputBar> createState() => _ChatInputBarState();
 }
 
+enum _InputPanel { none, emoji, more }
+
 class _ChatInputBarState extends State<ChatInputBar> {
+  static const _emojis = [
+    '😀', '😃', '😄', '😁', '😆', '😅', '🤣', '😂',
+    '🙂', '😉', '😊', '😇', '🥰', '😍', '😘', '😋',
+    '😜', '🤪', '🤨', '😎', '🥳', '😏', '😒', '😔',
+    '😢', '😭', '😤', '😡', '🤯', '😳', '🥺', '😱',
+    '🤔', '🤭', '🤫', '🤥', '😴', '🤒', '🤮', '🤧',
+    '👍', '👎', '👏', '🙌', '🤝', '🙏', '💪', '🎉',
+    '❤️', '🧡', '💛', '💚', '💙', '💜', '💔', '✨',
+    '🔥', '💯', '🚀', '☕', '🌹', '🎂', '☀️', '🌙',
+  ];
+
   final TextEditingController _controller = TextEditingController();
   final FocusNode _focusNode = FocusNode();
   bool _hasText = false;
-  bool _showPanel = false;
+  _InputPanel _panel = _InputPanel.none;
 
   @override
   void initState() {
@@ -55,18 +70,41 @@ class _ChatInputBarState extends State<ChatInputBar> {
   }
 
   void _handleFocusChanged() {
-    if (_focusNode.hasFocus && _showPanel) {
-      setState(() => _showPanel = false);
+    if (_focusNode.hasFocus && _panel != _InputPanel.none) {
+      setState(() => _panel = _InputPanel.none);
     }
   }
 
-  void _togglePanel() {
-    if (_showPanel) {
-      setState(() => _showPanel = false);
+  void _togglePanel(_InputPanel target) {
+    if (_panel == target) {
+      setState(() => _panel = _InputPanel.none);
     } else {
       _focusNode.unfocus();
-      setState(() => _showPanel = true);
+      setState(() => _panel = target);
     }
+  }
+
+  void _insertEmoji(String emoji) {
+    final text = _controller.text;
+    final sel = _controller.selection;
+    final start = sel.isValid ? sel.start : text.length;
+    final end = sel.isValid ? sel.end : text.length;
+    final next = text.replaceRange(start, end, emoji);
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: start + emoji.length),
+    );
+  }
+
+  void _backspace() {
+    final text = _controller.text;
+    if (text.isEmpty) return;
+    final chars = text.characters.toList()..removeLast();
+    final next = chars.join();
+    _controller.value = TextEditingValue(
+      text: next,
+      selection: TextSelection.collapsed(offset: next.length),
+    );
   }
 
   void _submit() {
@@ -96,7 +134,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
           label: '照片',
           theme: theme,
           onTap: () {
-            setState(() => _showPanel = false);
+            setState(() => _panel = _InputPanel.none);
             widget.onPickImage?.call();
           },
         ),
@@ -106,7 +144,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
           label: '拍摄',
           theme: theme,
           onTap: () {
-            setState(() => _showPanel = false);
+            setState(() => _panel = _InputPanel.none);
             widget.onTakePhoto?.call();
           },
         ),
@@ -116,7 +154,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
           label: '位置',
           theme: theme,
           onTap: () {
-            setState(() => _showPanel = false);
+            setState(() => _panel = _InputPanel.none);
             widget.onPickLocation?.call();
           },
         ),
@@ -126,12 +164,13 @@ class _ChatInputBarState extends State<ChatInputBar> {
           label: '文件',
           theme: theme,
           onTap: () {
-            setState(() => _showPanel = false);
+            setState(() => _panel = _InputPanel.none);
             widget.onPickFile?.call();
           },
         ),
     ];
     final showPlus = !_hasText && panelItems.isNotEmpty;
+    final quote = widget.quotingText?.trim();
 
     return ColoredBox(
       color: theme.inputBarBackground,
@@ -204,9 +243,12 @@ class _ChatInputBarState extends State<ChatInputBar> {
                       height: 36,
                       child: IconButton(
                         padding: EdgeInsets.zero,
-                        onPressed: widget.onEmojiTap,
+                        onPressed: widget.onEmojiTap ??
+                            () => _togglePanel(_InputPanel.emoji),
                         icon: Icon(
-                          Icons.sentiment_satisfied_alt_outlined,
+                          _panel == _InputPanel.emoji
+                              ? Icons.keyboard_outlined
+                              : Icons.sentiment_satisfied_alt_outlined,
                           color: theme.primaryTextColor,
                           size: 26,
                         ),
@@ -219,7 +261,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
                         height: 36,
                         child: IconButton(
                           padding: EdgeInsets.zero,
-                          onPressed: _togglePanel,
+                          onPressed: () => _togglePanel(_InputPanel.more),
                           icon: Icon(
                             Icons.add_circle_outline_rounded,
                             color: theme.primaryTextColor,
@@ -257,7 +299,49 @@ class _ChatInputBarState extends State<ChatInputBar> {
                   ],
                 ),
               ),
-              if (_showPanel && panelItems.isNotEmpty) ...[
+              if (quote != null && quote.isNotEmpty)
+                Padding(
+                  padding: const EdgeInsets.fromLTRB(46, 0, 12, 8),
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 10,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.dividerColor.withValues(alpha: 0.55),
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Row(
+                      children: [
+                        Expanded(
+                          child: Text(
+                            quote,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.secondaryTextColor,
+                              fontSize: 12,
+                            ),
+                          ),
+                        ),
+                        const SizedBox(width: 6),
+                        GestureDetector(
+                          onTap: widget.onCancelQuote,
+                          child: Icon(
+                            Icons.close_rounded,
+                            size: 16,
+                            color: theme.secondaryTextColor,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              if (_panel == _InputPanel.emoji) ...[
+                Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+                _buildEmojiPanel(theme),
+              ] else if (_panel == _InputPanel.more &&
+                  panelItems.isNotEmpty) ...[
                 Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
                 Padding(
                   padding: const EdgeInsets.symmetric(
@@ -279,6 +363,62 @@ class _ChatInputBarState extends State<ChatInputBar> {
             ],
           ),
         ),
+      ),
+    );
+  }
+
+  Widget _buildEmojiPanel(ChatThemeData theme) {
+    return SizedBox(
+      height: 220,
+      child: Column(
+        children: [
+          Expanded(
+            child: GridView.builder(
+              padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+              gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                crossAxisCount: 8,
+                mainAxisSpacing: 6,
+                crossAxisSpacing: 4,
+              ),
+              itemCount: _emojis.length,
+              itemBuilder: (_, index) {
+                final emoji = _emojis[index];
+                return GestureDetector(
+                  onTap: () => _insertEmoji(emoji),
+                  child: Center(
+                    child: Text(emoji, style: const TextStyle(fontSize: 24)),
+                  ),
+                );
+              },
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 0, 12, 8),
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                GestureDetector(
+                  onTap: _backspace,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 12,
+                      vertical: 6,
+                    ),
+                    decoration: BoxDecoration(
+                      color: theme.inputFillColor,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: Icon(
+                      Icons.backspace_outlined,
+                      size: 18,
+                      color: theme.primaryTextColor,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ],
       ),
     );
   }

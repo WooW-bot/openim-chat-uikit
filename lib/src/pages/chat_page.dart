@@ -6,7 +6,9 @@ import '../controllers/chat_controller.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/message_bubble.dart';
+import '../utils/message_formatter.dart';
 import 'image_viewer_page.dart';
+import 'merged_messages_page.dart';
 
 /// WeChat-style chat page powered by [ChatController].
 class ChatPage extends StatefulWidget {
@@ -22,6 +24,10 @@ class ChatPage extends StatefulWidget {
     this.onVoiceTap,
     this.onEmojiTap,
     this.onMoreTap,
+    this.onTapVideo,
+    this.onTapFile,
+    this.onTapLocation,
+    this.onTapCard,
     this.onMessageLongPress,
   });
 
@@ -36,6 +42,10 @@ class ChatPage extends StatefulWidget {
   final VoidCallback? onVoiceTap;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onMoreTap;
+  final ValueChanged<Message>? onTapVideo;
+  final ValueChanged<Message>? onTapFile;
+  final ValueChanged<Message>? onTapLocation;
+  final ValueChanged<CardElem>? onTapCard;
   final ValueChanged<Message>? onMessageLongPress;
 
   @override
@@ -196,23 +206,34 @@ class _ChatPageState extends State<ChatPage> {
           ValueListenableBuilder<bool>(
             valueListenable: widget.controller.isSending,
             builder: (context, isSending, _) {
-              return ChatInputBar(
-                isSending: isSending,
-                onSend: widget.controller.sendText,
-                onPickImage: widget.onPickImages != null
-                    ? _pickAndSendImages
-                    : (widget.onPickImage != null
-                        ? () => _pickAndSendImage(widget.onPickImage!)
-                        : null),
-                onTakePhoto: widget.onTakePhoto != null
-                    ? () => _pickAndSendImage(widget.onTakePhoto!)
-                    : null,
-                onPickLocation: widget.onPickLocation != null
-                    ? _pickAndSendLocation
-                    : null,
-                onPickFile: widget.onPickFile != null ? _pickAndSendFile : null,
-                onVoiceTap: widget.onVoiceTap,
-                onEmojiTap: widget.onEmojiTap,
+              return ValueListenableBuilder<Message?>(
+                valueListenable: widget.controller.quotingMessage,
+                builder: (context, quoting, _) {
+                  final quoteLabel = quoting != null
+                      ? '${quoting.senderNickname?.trim().isNotEmpty == true ? '${quoting.senderNickname}：' : ''}${MessageFormatter.bubbleText(quoting)}'
+                      : null;
+                  return ChatInputBar(
+                    isSending: isSending,
+                    onSend: widget.controller.sendText,
+                    onPickImage: widget.onPickImages != null
+                        ? _pickAndSendImages
+                        : (widget.onPickImage != null
+                            ? () => _pickAndSendImage(widget.onPickImage!)
+                            : null),
+                    onTakePhoto: widget.onTakePhoto != null
+                        ? () => _pickAndSendImage(widget.onTakePhoto!)
+                        : null,
+                    onPickLocation: widget.onPickLocation != null
+                        ? _pickAndSendLocation
+                        : null,
+                    onPickFile:
+                        widget.onPickFile != null ? _pickAndSendFile : null,
+                    onVoiceTap: widget.onVoiceTap,
+                    onEmojiTap: widget.onEmojiTap,
+                    quotingText: quoteLabel,
+                    onCancelQuote: widget.controller.clearQuoteMessage,
+                  );
+                },
               );
             },
           ),
@@ -281,31 +302,50 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   void _handleMessageTap(BuildContext context, Message msg) {
-    if (msg.contentType == MessageType.picture) {
-      // Build chronological gallery from all loaded picture messages.
-      final picMessages = widget.controller.messages.reversed
-          .where((m) => m.contentType == MessageType.picture)
-          .toList();
-      final items = picMessages.map((m) {
-        final url = m.pictureElem?.sourcePicture?.url ??
-            m.pictureElem?.snapshotPicture?.url ??
-            '';
-        return ImageViewerItem(
-          url: url,
-          thumbnailUrl: m.pictureElem?.snapshotPicture?.url,
-          localPath: m.pictureElem?.sourcePath,
-          heroTag: m.clientMsgID,
-        );
-      }).toList();
-      final idx = picMessages
-          .indexWhere((m) => m.clientMsgID == msg.clientMsgID);
-      if (items.isNotEmpty) {
-        ImageViewerPage.openGallery(
-          context,
-          items: items,
-          initialIndex: idx >= 0 ? idx : 0,
-        );
-      }
+    switch (msg.contentType) {
+      case MessageType.picture:
+        // Build chronological gallery from all loaded picture messages.
+        final picMessages = widget.controller.messages.reversed
+            .where((m) => m.contentType == MessageType.picture)
+            .toList();
+        final items = picMessages.map((m) {
+          final url = m.pictureElem?.sourcePicture?.url ??
+              m.pictureElem?.snapshotPicture?.url ??
+              '';
+          return ImageViewerItem(
+            url: url,
+            thumbnailUrl: m.pictureElem?.snapshotPicture?.url,
+            localPath: m.pictureElem?.sourcePath,
+            heroTag: m.clientMsgID,
+          );
+        }).toList();
+        final idx = picMessages
+            .indexWhere((m) => m.clientMsgID == msg.clientMsgID);
+        if (items.isNotEmpty) {
+          ImageViewerPage.openGallery(
+            context,
+            items: items,
+            initialIndex: idx >= 0 ? idx : 0,
+          );
+        }
+      case MessageType.merger:
+        final elem = msg.mergeElem;
+        if (elem != null) {
+          Navigator.of(context).push(
+            MaterialPageRoute(
+              builder: (_) => MergedMessagesPage(mergeElem: elem),
+            ),
+          );
+        }
+      case MessageType.card:
+        final card = msg.cardElem;
+        if (card != null) widget.onTapCard?.call(card);
+      case MessageType.video:
+        widget.onTapVideo?.call(msg);
+      case MessageType.file:
+        widget.onTapFile?.call(msg);
+      case MessageType.location:
+        widget.onTapLocation?.call(msg);
     }
   }
 
@@ -333,6 +373,15 @@ class _ChatPageState extends State<ChatPage> {
                   onTap: () {
                     Navigator.pop(sheetContext);
                     Clipboard.setData(ClipboardData(text: copyText));
+                  },
+                ),
+              if (msg.contentType != MessageType.revokeMessageNotification)
+                ListTile(
+                  leading: const Icon(Icons.format_quote_outlined),
+                  title: const Text('引用'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    widget.controller.setQuoteMessage(msg);
                   },
                 ),
               if (canRevoke)
