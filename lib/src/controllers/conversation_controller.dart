@@ -87,6 +87,34 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  Future<void> togglePin(ConversationInfo info) async {
+    final nextPinned = !(info.isPinned ?? false);
+    await OpenIM.iMManager.conversationManager.setConversation(
+      info.conversationID,
+      ConversationReq(isPinned: nextPinned),
+    );
+    if (_disposed) return;
+    final idx = _conversations
+        .indexWhere((c) => c.conversationID == info.conversationID);
+    if (idx >= 0) {
+      _conversations[idx].isPinned = nextPinned;
+      _sortAndRecalc();
+      _safeNotify();
+    }
+  }
+
+  Future<void> deleteConversation(String conversationID) async {
+    await OpenIM.iMManager.conversationManager
+        .hideConversation(conversationID: conversationID);
+    if (_disposed) return;
+    final before = _conversations.length;
+    _conversations.removeWhere((c) => c.conversationID == conversationID);
+    if (_conversations.length != before) {
+      _recalcUnread();
+      _safeNotify();
+    }
+  }
+
   void _sortAndRecalc() {
     _conversations.sort((a, b) {
       final pinA = (a.isPinned ?? false) ? 1 : 0;

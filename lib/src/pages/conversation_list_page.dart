@@ -7,18 +7,21 @@ import '../utils/message_formatter.dart';
 import '../widgets/unread_badge.dart';
 import '../widgets/wechat_avatar.dart';
 
-/// WeChat-style conversation list page powered by [ConversationController].
+/// WeChat-style conversation list page with live search and swipe actions
+/// (`置顶/取消置顶`, `标为已读`, `删除`).
 class ConversationListPage extends StatefulWidget {
   const ConversationListPage({
     super.key,
     required this.controller,
     this.title = '消息',
+    this.showSearchBar = true,
     this.onTapConversation,
     this.emptyBuilder,
   });
 
   final ConversationController controller;
   final String title;
+  final bool showSearchBar;
   final ValueChanged<ConversationInfo>? onTapConversation;
   final WidgetBuilder? emptyBuilder;
 
@@ -27,10 +30,43 @@ class ConversationListPage extends StatefulWidget {
 }
 
 class _ConversationListPageState extends State<ConversationListPage> {
+  final TextEditingController _searchCtrl = TextEditingController();
+  String _query = '';
+  String? _openSwipeId;
+
   @override
   void initState() {
     super.initState();
+    _searchCtrl.addListener(_onSearchChanged);
     widget.controller.load();
+  }
+
+  void _onSearchChanged() {
+    final next = _searchCtrl.text.trim().toLowerCase();
+    if (next != _query) {
+      setState(() => _query = next);
+    }
+  }
+
+  @override
+  void dispose() {
+    _searchCtrl.removeListener(_onSearchChanged);
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  List<ConversationInfo> _filter(List<ConversationInfo> all) {
+    if (_query.isEmpty) return all;
+    return all.where((info) {
+      final name = (info.showName ?? '').toLowerCase();
+      final uid = (info.userID ?? '').toLowerCase();
+      final gid = (info.groupID ?? '').toLowerCase();
+      final preview = MessageFormatter.previewText(info).toLowerCase();
+      return name.contains(_query) ||
+          uid.contains(_query) ||
+          gid.contains(_query) ||
+          preview.contains(_query);
+    }).toList();
   }
 
   @override
@@ -61,48 +97,277 @@ class _ConversationListPageState extends State<ConversationListPage> {
           ),
         ),
       ),
-      body: ListenableBuilder(
-        listenable: widget.controller,
-        builder: (context, _) {
-          final items = widget.controller.conversations;
-          if (widget.controller.isLoading && items.isEmpty) {
-            return const Center(child: CircularProgressIndicator());
-          }
-          if (items.isEmpty) {
-            return widget.emptyBuilder?.call(context) ??
-                Center(
-                  child: Text(
-                    '暂无会话',
-                    style: TextStyle(
-                      color: theme.secondaryTextColor,
-                      fontSize: 14,
-                    ),
-                  ),
-                );
-          }
+      body: Column(
+        children: [
+          if (widget.showSearchBar) _buildSearchBar(theme),
+          Expanded(
+            child: ListenableBuilder(
+              listenable: widget.controller,
+              builder: (context, _) {
+                final all = widget.controller.conversations;
+                if (widget.controller.isLoading && all.isEmpty) {
+                  return const Center(child: CircularProgressIndicator());
+                }
 
-          return RefreshIndicator(
-            color: theme.primaryColor,
-            onRefresh: widget.controller.load,
-            child: ListView.separated(
-              itemCount: items.length,
-              separatorBuilder: (_, __) => Divider(
-                height: 0.5,
-                thickness: 0.5,
-                indent: 76,
-                color: theme.dividerColor,
-              ),
-              itemBuilder: (context, index) {
-                final item = items[index];
-                return _ConversationTile(
-                  info: item,
-                  theme: theme,
-                  onTap: () => widget.onTapConversation?.call(item),
+                final items = _filter(all);
+                if (items.isEmpty) {
+                  if (_query.isNotEmpty) {
+                    return Center(
+                      child: Text(
+                        '没有匹配的会话',
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 14,
+                        ),
+                      ),
+                    );
+                  }
+                  return widget.emptyBuilder?.call(context) ??
+                      Center(
+                        child: Text(
+                          '暂无会话',
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 14,
+                          ),
+                        ),
+                      );
+                }
+
+                return RefreshIndicator(
+                  color: theme.primaryColor,
+                  onRefresh: widget.controller.load,
+                  child: ListView.separated(
+                    itemCount: items.length,
+                    separatorBuilder: (_, __) => Divider(
+                      height: 0.5,
+                      thickness: 0.5,
+                      indent: 76,
+                      color: theme.dividerColor,
+                    ),
+                    itemBuilder: (context, index) {
+                      final item = items[index];
+                      final isOpen = _openSwipeId == item.conversationID;
+                      return _SwipeableConversationTile(
+                        key: ValueKey(item.conversationID),
+                        info: item,
+                        theme: theme,
+                        isOpen: isOpen,
+                        onOpenChanged: (open) {
+                          setState(() {
+                            _openSwipeId = open ? item.conversationID : null;
+                          });
+                        },
+                        onTap: () {
+                          if (_openSwipeId != null) {
+                            setState(() => _openSwipeId = null);
+                            return;
+                          }
+                          widget.onTapConversation?.call(item);
+                        },
+                        onTogglePin: () {
+                          setState(() => _openSwipeId = null);
+                          widget.controller.togglePin(item);
+                        },
+                        onMarkRead: () {
+                          setState(() => _openSwipeId = null);
+                          widget.controller.markRead(item.conversationID);
+                        },
+                        onDelete: () {
+                          setState(() => _openSwipeId = null);
+                          widget.controller
+                              .deleteConversation(item.conversationID);
+                        },
+                      );
+                    },
+                  ),
                 );
               },
             ),
-          );
-        },
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildSearchBar(ChatThemeData theme) {
+    return ColoredBox(
+      color: theme.pageBackground,
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+        child: TextField(
+          controller: _searchCtrl,
+          style: TextStyle(color: theme.primaryTextColor, fontSize: 15),
+          decoration: InputDecoration(
+            hintText: '搜索',
+            hintStyle: TextStyle(color: theme.hintTextColor, fontSize: 15),
+            prefixIcon:
+                Icon(Icons.search, size: 18, color: theme.hintTextColor),
+            suffixIcon: _query.isNotEmpty
+                ? IconButton(
+                    icon: Icon(
+                      Icons.clear_rounded,
+                      size: 18,
+                      color: theme.hintTextColor,
+                    ),
+                    onPressed: _searchCtrl.clear,
+                  )
+                : null,
+            filled: true,
+            fillColor: theme.inputFillColor,
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 8),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(6),
+              borderSide: BorderSide.none,
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+}
+
+class _SwipeableConversationTile extends StatefulWidget {
+  const _SwipeableConversationTile({
+    super.key,
+    required this.info,
+    required this.theme,
+    required this.isOpen,
+    required this.onOpenChanged,
+    required this.onTap,
+    required this.onTogglePin,
+    required this.onMarkRead,
+    required this.onDelete,
+  });
+
+  final ConversationInfo info;
+  final ChatThemeData theme;
+  final bool isOpen;
+  final ValueChanged<bool> onOpenChanged;
+  final VoidCallback onTap;
+  final VoidCallback onTogglePin;
+  final VoidCallback onMarkRead;
+  final VoidCallback onDelete;
+
+  @override
+  State<_SwipeableConversationTile> createState() =>
+      _SwipeableConversationTileState();
+}
+
+class _SwipeableConversationTileState
+    extends State<_SwipeableConversationTile> {
+  double _dragOffset = 0;
+
+  double get _actionsWidth {
+    final hasRead = widget.info.unreadCount > 0;
+    return hasRead ? 220 : 150;
+  }
+
+  @override
+  void didUpdateWidget(covariant _SwipeableConversationTile oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (!widget.isOpen && _dragOffset != 0) {
+      _dragOffset = 0;
+    } else if (widget.isOpen && _dragOffset != -_actionsWidth) {
+      _dragOffset = -_actionsWidth;
+    }
+  }
+
+  void _onHorizontalDragUpdate(DragUpdateDetails details) {
+    final next = (_dragOffset + details.delta.dx).clamp(-_actionsWidth, 0.0);
+    if (next != _dragOffset) {
+      setState(() => _dragOffset = next);
+    }
+  }
+
+  void _onHorizontalDragEnd(DragEndDetails details) {
+    final velocity = details.primaryVelocity ?? 0;
+    final shouldOpen = velocity < -200 ||
+        (velocity <= 200 && _dragOffset.abs() > _actionsWidth * 0.4);
+    setState(() => _dragOffset = shouldOpen ? -_actionsWidth : 0);
+    widget.onOpenChanged(shouldOpen);
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final info = widget.info;
+    final isPinned = info.isPinned ?? false;
+    final hasUnread = info.unreadCount > 0;
+
+    return SizedBox(
+      height: 72,
+      child: Stack(
+        children: [
+          Positioned.fill(
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.end,
+              children: [
+                _actionButton(
+                  width: 75,
+                  color: const Color(0xFF9E9E9E),
+                  label: isPinned ? '取消置顶' : '置顶',
+                  onTap: widget.onTogglePin,
+                ),
+                if (hasUnread)
+                  _actionButton(
+                    width: 70,
+                    color: widget.theme.primaryColor,
+                    label: '已读',
+                    onTap: widget.onMarkRead,
+                  ),
+                _actionButton(
+                  width: 75,
+                  color: widget.theme.dangerColor,
+                  label: '删除',
+                  onTap: widget.onDelete,
+                ),
+              ],
+            ),
+          ),
+          AnimatedPositioned(
+            duration: const Duration(milliseconds: 160),
+            curve: Curves.easeOut,
+            left: _dragOffset,
+            right: -_dragOffset,
+            top: 0,
+            bottom: 0,
+            child: GestureDetector(
+              onHorizontalDragUpdate: _onHorizontalDragUpdate,
+              onHorizontalDragEnd: _onHorizontalDragEnd,
+              child: _ConversationTile(
+                info: info,
+                theme: widget.theme,
+                onTap: widget.onTap,
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _actionButton({
+    required double width,
+    required Color color,
+    required String label,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: Container(
+        width: width,
+        height: 72,
+        color: color,
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 14,
+            fontWeight: FontWeight.w500,
+          ),
+        ),
       ),
     );
   }
@@ -126,7 +391,6 @@ class _ConversationTile extends StatelessWidget {
     final name = info.showName?.trim().isNotEmpty == true
         ? info.showName!
         : (info.userID ?? info.groupID ?? info.conversationID);
-
     final preview = MessageFormatter.previewText(info);
 
     return Material(

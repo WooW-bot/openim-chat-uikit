@@ -251,6 +251,20 @@ class _HomePageState extends State<_HomePage> {
                 if (path == null || path.isEmpty) return null;
                 return (path: path, name: file!.name);
               },
+              onMoreTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ChatSettingsPage(
+                      conversation: info,
+                      onChanged: _conversationCtrl.load,
+                      onCleared: () {
+                        chatCtrl.loadInitial();
+                        _conversationCtrl.load();
+                      },
+                    ),
+                  ),
+                );
+              },
             ),
           ),
         )
@@ -318,6 +332,31 @@ class _HomePageState extends State<_HomePage> {
     });
   }
 
+  void _openUserProfile(FriendInfo friend) {
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => UserProfilePage(
+          friend: friend,
+          onSendMessage: () {
+            Navigator.of(context).pop();
+            _openFriendChat(friend);
+          },
+          onUpdated: _contactsCtrl.load,
+          onDeleted: _contactsCtrl.load,
+        ),
+      ),
+    );
+  }
+
+  Future<void> _openGroupChat(GroupInfo group) async {
+    final info = await OpenIM.iMManager.conversationManager.getOneConversation(
+      sourceID: group.groupID,
+      sessionType: ConversationType.superGroup,
+    );
+    if (!mounted) return;
+    _openChat(info);
+  }
+
   Future<void> _logout() async {
     await OpenIM.iMManager.logout();
     if (!mounted) return;
@@ -340,11 +379,63 @@ class _HomePageState extends State<_HomePage> {
           ),
           ContactsPage(
             controller: _contactsCtrl,
-            onTapFriend: _openFriendChat,
-            onSearchTap: () {},
-            onAddTap: () {},
-            onTapNewFriends: () {},
-            onTapGroups: () {},
+            onTapFriend: _openUserProfile,
+            onSearchTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => ContactSearchPage(
+                    friends: _contactsCtrl.friends,
+                    onTapFriend: (friend) {
+                      Navigator.of(context).pop();
+                      _openUserProfile(friend);
+                    },
+                  ),
+                ),
+              );
+            },
+            onAddTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AddFriendPage()),
+              );
+            },
+            onTapNewFriends: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => FriendRequestsPage(
+                    onHandled: () {
+                      _contactsCtrl.load();
+                      _contactsCtrl.friendApplicationCount.value = 0;
+                    },
+                  ),
+                ),
+              );
+            },
+            onTapGroups: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GroupListPage(
+                    onTapGroup: (group) {
+                      Navigator.of(context).pop();
+                      _openGroupChat(group);
+                    },
+                    onCreateGroupTap: () {
+                      Navigator.of(context).push(
+                        MaterialPageRoute(
+                          builder: (_) => CreateGroupPage(
+                            friends: _contactsCtrl.friends,
+                            onCreated: (group) {
+                              Navigator.of(context).pop();
+                              Navigator.of(context).pop();
+                              _openGroupChat(group);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                  ),
+                ),
+              );
+            },
           ),
           ValueListenableBuilder<ThemeMode>(
             valueListenable: _themeMode,
