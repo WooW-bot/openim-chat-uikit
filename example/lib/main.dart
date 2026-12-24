@@ -13,24 +13,30 @@ Future<void> main() async {
   runApp(const UIKitExampleApp());
 }
 
+final ValueNotifier<ThemeMode> _themeMode = ValueNotifier(ThemeMode.system);
+
 class UIKitExampleApp extends StatelessWidget {
   const UIKitExampleApp({super.key});
 
   @override
   Widget build(BuildContext context) {
-    return MaterialApp(
-      title: 'OpenIM Chat UIKit',
-      theme: ThemeData(
-        brightness: Brightness.light,
-        colorSchemeSeed: ChatThemeData.light.primaryColor,
-        extensions: const [ChatThemeData.light],
+    return ValueListenableBuilder<ThemeMode>(
+      valueListenable: _themeMode,
+      builder: (_, mode, __) => MaterialApp(
+        title: 'OpenIM Chat UIKit',
+        themeMode: mode,
+        theme: ThemeData(
+          brightness: Brightness.light,
+          colorSchemeSeed: ChatThemeData.light.primaryColor,
+          extensions: const [ChatThemeData.light],
+        ),
+        darkTheme: ThemeData(
+          brightness: Brightness.dark,
+          colorSchemeSeed: ChatThemeData.dark.primaryColor,
+          extensions: const [ChatThemeData.dark],
+        ),
+        home: const _LoginPage(),
       ),
-      darkTheme: ThemeData(
-        brightness: Brightness.dark,
-        colorSchemeSeed: ChatThemeData.dark.primaryColor,
-        extensions: const [ChatThemeData.dark],
-      ),
-      home: const _LoginPage(),
     );
   }
 }
@@ -312,6 +318,14 @@ class _HomePageState extends State<_HomePage> {
     });
   }
 
+  Future<void> _logout() async {
+    await OpenIM.iMManager.logout();
+    if (!mounted) return;
+    Navigator.of(context).pushReplacement(
+      MaterialPageRoute(builder: (_) => const _LoginPage()),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ChatThemeData.of(context);
@@ -331,6 +345,15 @@ class _HomePageState extends State<_HomePage> {
             onAddTap: () {},
             onTapNewFriends: () {},
             onTapGroups: () {},
+          ),
+          ValueListenableBuilder<ThemeMode>(
+            valueListenable: _themeMode,
+            builder: (_, mode, __) => MePage(
+              userInfo: OpenIM.iMManager.userInfo,
+              themeMode: mode,
+              onThemeModeChanged: (next) => _themeMode.value = next,
+              onLogout: _logout,
+            ),
           ),
         ],
       ),
@@ -387,6 +410,11 @@ class _HomePageState extends State<_HomePage> {
               icon: Icon(Icons.contacts_outlined),
               activeIcon: Icon(Icons.contacts_rounded),
               label: '通讯录',
+            ),
+            const BottomNavigationBarItem(
+              icon: Icon(Icons.person_outline_rounded),
+              activeIcon: Icon(Icons.person_rounded),
+              label: '我',
             ),
           ],
         ),

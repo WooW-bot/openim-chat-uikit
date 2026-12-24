@@ -8,6 +8,7 @@ export 'src/pages/chat_page.dart';
 export 'src/pages/contacts_page.dart';
 export 'src/pages/conversation_list_page.dart';
 export 'src/pages/image_viewer_page.dart';
+export 'src/pages/me_page.dart';
 export 'src/theme/chat_theme.dart';
 export 'src/utils/image_path_resolver.dart';
 export 'src/widgets/chat_input_bar.dart';
