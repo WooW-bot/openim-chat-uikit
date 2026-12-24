@@ -6,6 +6,7 @@ import '../controllers/chat_controller.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/wechat_avatar.dart';
 import '../utils/message_formatter.dart';
 import 'image_viewer_page.dart';
 import 'merged_messages_page.dart';
@@ -22,6 +23,8 @@ class ChatPage extends StatefulWidget {
     this.onPickLocation,
     this.onPickFile,
     this.onVoiceTap,
+    this.onRecordStart,
+    this.onRecordStop,
     this.onEmojiTap,
     this.onMoreTap,
     this.onTapVideo,
@@ -40,6 +43,9 @@ class ChatPage extends StatefulWidget {
       Function()? onPickLocation;
   final Future<({String path, String name})?> Function()? onPickFile;
   final VoidCallback? onVoiceTap;
+  final Future<void> Function()? onRecordStart;
+  final Future<({String path, int duration})?> Function(bool cancelled)?
+      onRecordStop;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onMoreTap;
   final ValueChanged<Message>? onTapVideo;
@@ -54,6 +60,9 @@ class ChatPage extends StatefulWidget {
 
 class _ChatPageState extends State<ChatPage> {
   final ScrollController _scrollController = ScrollController();
+  final TextEditingController _inputController = TextEditingController();
+  final List<AtUserInfo> _pendingMentions = [];
+  bool _mentionSheetOpen = false;
 
   @override
   void initState() {
@@ -85,6 +94,7 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
+    _inputController.dispose();
     super.dispose();
   }
 
@@ -213,8 +223,9 @@ class _ChatPageState extends State<ChatPage> {
                       ? '${quoting.senderNickname?.trim().isNotEmpty == true ? '${quoting.senderNickname}：' : ''}${MessageFormatter.bubbleText(quoting)}'
                       : null;
                   return ChatInputBar(
+                    controller: _inputController,
                     isSending: isSending,
-                    onSend: widget.controller.sendText,
+                    onSend: _handleSendText,
                     onPickImage: widget.onPickImages != null
                         ? _pickAndSendImages
                         : (widget.onPickImage != null
@@ -229,7 +240,22 @@ class _ChatPageState extends State<ChatPage> {
                     onPickFile:
                         widget.onPickFile != null ? _pickAndSendFile : null,
                     onVoiceTap: widget.onVoiceTap,
+                    onRecordStart: widget.onRecordStart != null
+                        ? () => widget.onRecordStart!()
+                        : null,
+                    onRecordStop: widget.onRecordStop != null
+                        ? (cancelled) async {
+                            final res = await widget.onRecordStop!(cancelled);
+                            if (!cancelled && res != null) {
+                              await widget.controller.sendVoice(
+                                soundPath: res.path,
+                                duration: res.duration,
+                              );
+                            }
+                          }
+                        : null,
                     onEmojiTap: widget.onEmojiTap,
+                    onAtTyped: _isGroupChat ? _openMentionPicker : null,
                     quotingText: quoteLabel,
                     onCancelQuote: widget.controller.clearQuoteMessage,
                   );
@@ -264,6 +290,130 @@ class _ChatPageState extends State<ChatPage> {
     final month = dt.month.toString().padLeft(2, '0');
     final day = dt.day.toString().padLeft(2, '0');
     return '$month/$day $hh:$mm';
+  }
+
+  bool get _isGroupChat =>
+      widget.controller.groupID != null &&
+      widget.controller.groupID!.isNotEmpty;
+
+  Future<void> _handleSendText(String rawText) async {
+    if (!_isGroupChat || _pendingMentions.isEmpty) {
+      await widget.controller.sendText(rawText);
+      return;
+    }
+
+    var text = rawText;
+    final usedIds = <String>[];
+    final usedInfos = <AtUserInfo>[];
+    for (final info in _pendingMentions) {
+      final uid = info.atUserID;
+      final nick = info.groupNickname;
+      if (uid == null || uid.isEmpty || nick == null || nick.isEmpty) continue;
+      final displayToken = uid == OpenIM.iMManager.conversationManager.atAllTag
+          ? '@所有人'
+          : '@$nick';
+      if (text.contains(displayToken)) {
+        text = text.replaceAll(displayToken, '@$uid');
+        if (!usedIds.contains(uid)) {
+          usedIds.add(uid);
+          usedInfos.add(info);
+        }
+      }
+    }
+    _pendingMentions.clear();
+
+    if (usedIds.isEmpty) {
+      await widget.controller.sendText(rawText);
+    } else {
+      await widget.controller.sendAtText(
+        text,
+        atUserIDList: usedIds,
+        atUserInfoList: usedInfos,
+      );
+    }
+  }
+
+  Future<void> _openMentionPicker() async {
+    final gid = widget.controller.groupID;
+    if (gid == null || gid.isEmpty || _mentionSheetOpen) return;
+    _mentionSheetOpen = true;
+
+    try {
+      final members = await OpenIM.iMManager.groupManager.getGroupMemberList(
+        groupID: gid,
+        count: 100,
+      );
+      if (!mounted) return;
+      final allTag = OpenIM.iMManager.conversationManager.atAllTag;
+      final picked = await showModalBottomSheet<AtUserInfo>(
+        context: context,
+        builder: (sheetContext) {
+          final theme = ChatThemeData.of(sheetContext);
+          return SafeArea(
+            child: ListView(
+              shrinkWrap: true,
+              children: [
+                ListTile(
+                  leading: Container(
+                    width: 36,
+                    height: 36,
+                    decoration: BoxDecoration(
+                      color: theme.primaryColor,
+                      borderRadius: BorderRadius.circular(5),
+                    ),
+                    child: const Icon(Icons.group, color: Colors.white, size: 20),
+                  ),
+                  title: const Text('所有人'),
+                  onTap: () => Navigator.pop(
+                    sheetContext,
+                    AtUserInfo(atUserID: allTag, groupNickname: '所有人'),
+                  ),
+                ),
+                for (final m in members)
+                  if (m.userID != widget.controller.selfUserID)
+                    ListTile(
+                      leading: WeChatAvatar(
+                        url: m.faceURL,
+                        name: m.nickname ?? m.userID,
+                        size: 36,
+                        radius: 5,
+                      ),
+                      title: Text(
+                        m.nickname?.trim().isNotEmpty == true
+                            ? m.nickname!
+                            : (m.userID ?? ''),
+                      ),
+                      onTap: () => Navigator.pop(
+                        sheetContext,
+                        AtUserInfo(
+                          atUserID: m.userID,
+                          groupNickname: m.nickname?.trim().isNotEmpty == true
+                              ? m.nickname!
+                              : (m.userID ?? ''),
+                        ),
+                      ),
+                    ),
+              ],
+            ),
+          );
+        },
+      );
+
+      if (picked != null && picked.groupNickname != null) {
+        _pendingMentions.add(picked);
+        final current = _inputController.text;
+        final suffix = '${picked.groupNickname} ';
+        final next = current.endsWith('@')
+            ? '$current$suffix'
+            : '$current@$suffix';
+        _inputController.value = TextEditingValue(
+          text: next,
+          selection: TextSelection.collapsed(offset: next.length),
+        );
+      }
+    } finally {
+      _mentionSheetOpen = false;
+    }
   }
 
   Future<void> _pickAndSendImage(Future<String?> Function() picker) async {

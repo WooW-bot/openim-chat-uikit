@@ -2,18 +2,26 @@ import 'package:flutter/material.dart';
 
 import '../theme/chat_theme.dart';
 
-/// WeChat-style `#F7F7F7` bottom input bar with quote preview strip, built-in
-/// emoji panel, and 4-column attachment tray (`照片/拍摄/位置/文件`).
+/// WeChat-style `#F7F7F7` bottom input bar with:
+/// - hold-to-talk voice toggle (slide up to cancel)
+/// - quote preview strip
+/// - built-in emoji panel
+/// - `@` trigger callback for group mentions
+/// - 4-column attachment tray (`照片/拍摄/位置/文件`)
 class ChatInputBar extends StatefulWidget {
   const ChatInputBar({
     super.key,
     required this.onSend,
+    this.controller,
     this.onPickImage,
     this.onTakePhoto,
     this.onPickLocation,
     this.onPickFile,
     this.onVoiceTap,
+    this.onRecordStart,
+    this.onRecordStop,
     this.onEmojiTap,
+    this.onAtTyped,
     this.quotingText,
     this.onCancelQuote,
     this.isSending = false,
@@ -21,12 +29,16 @@ class ChatInputBar extends StatefulWidget {
   });
 
   final ValueChanged<String> onSend;
+  final TextEditingController? controller;
   final VoidCallback? onPickImage;
   final VoidCallback? onTakePhoto;
   final VoidCallback? onPickLocation;
   final VoidCallback? onPickFile;
   final VoidCallback? onVoiceTap;
+  final VoidCallback? onRecordStart;
+  final ValueChanged<bool>? onRecordStop;
   final VoidCallback? onEmojiTap;
+  final VoidCallback? onAtTyped;
   final String? quotingText;
   final VoidCallback? onCancelQuote;
   final bool isSending;
@@ -50,23 +62,40 @@ class _ChatInputBarState extends State<ChatInputBar> {
     '🔥', '💯', '🚀', '☕', '🌹', '🎂', '☀️', '🌙',
   ];
 
-  final TextEditingController _controller = TextEditingController();
+  late final TextEditingController _controller;
+  late final bool _ownsController;
   final FocusNode _focusNode = FocusNode();
   bool _hasText = false;
+  bool _voiceMode = false;
+  bool _recording = false;
+  bool _cancelRecording = false;
+  String _prevText = '';
   _InputPanel _panel = _InputPanel.none;
 
   @override
   void initState() {
     super.initState();
+    _ownsController = widget.controller == null;
+    _controller = widget.controller ?? TextEditingController();
+    _prevText = _controller.text;
+    _hasText = _controller.text.trim().isNotEmpty;
     _controller.addListener(_handleTextChanged);
     _focusNode.addListener(_handleFocusChanged);
   }
 
   void _handleTextChanged() {
-    final next = _controller.text.trim().isNotEmpty;
+    final current = _controller.text;
+    final next = current.trim().isNotEmpty;
     if (next != _hasText) {
       setState(() => _hasText = next);
     }
+
+    if (widget.onAtTyped != null &&
+        current.length == _prevText.length + 1 &&
+        current.endsWith('@')) {
+      widget.onAtTyped!();
+    }
+    _prevText = current;
   }
 
   void _handleFocusChanged() {
@@ -75,12 +104,31 @@ class _ChatInputBarState extends State<ChatInputBar> {
     }
   }
 
+  void _toggleVoiceMode() {
+    if (widget.onRecordStart == null && widget.onRecordStop == null) {
+      widget.onVoiceTap?.call();
+      return;
+    }
+    setState(() {
+      _voiceMode = !_voiceMode;
+      _panel = _InputPanel.none;
+      if (_voiceMode) {
+        _focusNode.unfocus();
+      } else {
+        _focusNode.requestFocus();
+      }
+    });
+  }
+
   void _togglePanel(_InputPanel target) {
     if (_panel == target) {
       setState(() => _panel = _InputPanel.none);
     } else {
       _focusNode.unfocus();
-      setState(() => _panel = target);
+      setState(() {
+        _voiceMode = false;
+        _panel = target;
+      });
     }
   }
 
@@ -119,7 +167,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
   void dispose() {
     _controller.removeListener(_handleTextChanged);
     _focusNode.removeListener(_handleFocusChanged);
-    _controller.dispose();
+    if (_ownsController) _controller.dispose();
     _focusNode.dispose();
     super.dispose();
   }
@@ -169,7 +217,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
           },
         ),
     ];
-    final showPlus = !_hasText && panelItems.isNotEmpty;
+    final showPlus = (_voiceMode || !_hasText) && panelItems.isNotEmpty;
     final quote = widget.quotingText?.trim();
 
     return ColoredBox(
@@ -196,9 +244,11 @@ class _ChatInputBarState extends State<ChatInputBar> {
                       height: 36,
                       child: IconButton(
                         padding: EdgeInsets.zero,
-                        onPressed: widget.onVoiceTap,
+                        onPressed: _toggleVoiceMode,
                         icon: Icon(
-                          Icons.keyboard_voice_outlined,
+                          _voiceMode
+                              ? Icons.keyboard_outlined
+                              : Icons.keyboard_voice_outlined,
                           color: theme.primaryTextColor,
                           size: 25,
                         ),
@@ -206,36 +256,38 @@ class _ChatInputBarState extends State<ChatInputBar> {
                     ),
                     const SizedBox(width: 4),
                     Expanded(
-                      child: TextField(
-                        controller: _controller,
-                        focusNode: _focusNode,
-                        minLines: 1,
-                        maxLines: 5,
-                        textInputAction: TextInputAction.send,
-                        onSubmitted: (_) => _submit(),
-                        style: TextStyle(
-                          color: theme.primaryTextColor,
-                          fontSize: 15,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: widget.hintText,
-                          hintStyle: TextStyle(
-                            color: theme.hintTextColor,
-                            fontSize: 15,
-                          ),
-                          filled: true,
-                          fillColor: theme.inputFillColor,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 9,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide.none,
-                          ),
-                        ),
-                      ),
+                      child: _voiceMode
+                          ? _buildHoldToTalk(theme)
+                          : TextField(
+                              controller: _controller,
+                              focusNode: _focusNode,
+                              minLines: 1,
+                              maxLines: 5,
+                              textInputAction: TextInputAction.send,
+                              onSubmitted: (_) => _submit(),
+                              style: TextStyle(
+                                color: theme.primaryTextColor,
+                                fontSize: 15,
+                              ),
+                              decoration: InputDecoration(
+                                hintText: widget.hintText,
+                                hintStyle: TextStyle(
+                                  color: theme.hintTextColor,
+                                  fontSize: 15,
+                                ),
+                                filled: true,
+                                fillColor: theme.inputFillColor,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 9,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(6),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                            ),
                     ),
                     const SizedBox(width: 4),
                     SizedBox(
@@ -361,6 +413,65 @@ class _ChatInputBarState extends State<ChatInputBar> {
                 ),
               ],
             ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildHoldToTalk(ChatThemeData theme) {
+    final bgColor = _recording
+        ? (_cancelRecording
+            ? theme.dangerColor.withValues(alpha: 0.16)
+            : theme.dividerColor)
+        : theme.inputFillColor;
+    final label = _recording
+        ? (_cancelRecording ? '松开 取消' : '松开 发送')
+        : '按住 说话';
+
+    return GestureDetector(
+      onLongPressStart: (_) {
+        setState(() {
+          _recording = true;
+          _cancelRecording = false;
+        });
+        widget.onRecordStart?.call();
+      },
+      onLongPressMoveUpdate: (details) {
+        final shouldCancel = details.localOffsetFromOrigin.dy < -50;
+        if (shouldCancel != _cancelRecording) {
+          setState(() => _cancelRecording = shouldCancel);
+        }
+      },
+      onLongPressEnd: (_) {
+        final cancelled = _cancelRecording;
+        setState(() {
+          _recording = false;
+          _cancelRecording = false;
+        });
+        widget.onRecordStop?.call(cancelled);
+      },
+      onLongPressCancel: () {
+        if (!_recording) return;
+        setState(() {
+          _recording = false;
+          _cancelRecording = false;
+        });
+        widget.onRecordStop?.call(true);
+      },
+      child: Container(
+        height: 36,
+        decoration: BoxDecoration(
+          color: bgColor,
+          borderRadius: BorderRadius.circular(6),
+        ),
+        alignment: Alignment.center,
+        child: Text(
+          label,
+          style: TextStyle(
+            color: _cancelRecording ? theme.dangerColor : theme.primaryTextColor,
+            fontSize: 15,
+            fontWeight: FontWeight.w500,
           ),
         ),
       ),

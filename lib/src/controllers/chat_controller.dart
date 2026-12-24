@@ -230,6 +230,48 @@ class ChatController extends ChangeNotifier {
     );
   }
 
+  Future<void> sendVoice({
+    required String soundPath,
+    required int duration,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanPath = soundPath.trim();
+    if (_disposed || cleanPath.isEmpty || duration <= 0) return;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createSoundMessageFromFullPath(
+        soundPath: cleanPath,
+        duration: duration,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[语音]'),
+    );
+  }
+
+  Future<void> sendAtText(
+    String text, {
+    required List<String> atUserIDList,
+    List<AtUserInfo> atUserInfoList = const [],
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final trimmed = text.trim();
+    if (_disposed || trimmed.isEmpty) return;
+
+    final quote = quotingMessage.value;
+    if (quote != null) quotingMessage.value = null;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createTextAtMessage(
+        text: trimmed,
+        atUserIDList: atUserIDList,
+        atUserInfoList: atUserInfoList,
+        quoteMessage: quote,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: trimmed),
+    );
+  }
+
   Future<void> sendLocation({
     required double latitude,
     required double longitude,
