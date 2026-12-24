@@ -1,5 +1,7 @@
+import 'dart:convert';
 import 'dart:io';
 
+import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:image_picker/image_picker.dart';
@@ -40,8 +42,8 @@ class _LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<_LoginPage> {
-  final _apiCtrl = TextEditingController(text: 'http://127.0.0.1:10002');
-  final _wsCtrl = TextEditingController(text: 'ws://127.0.0.1:10001');
+  final _apiCtrl = TextEditingController(text: 'http://192.168.1.183:10002');
+  final _wsCtrl = TextEditingController(text: 'ws://192.168.1.183:10001');
   // Local debug defaults (do not commit real tokens to a public repository).
   final _userIdCtrl = TextEditingController(text: '8214060752');
   final _tokenCtrl = TextEditingController(
@@ -221,10 +223,74 @@ class _HomePageState extends State<_HomePage> {
                 );
                 return picked?.path;
               },
+              onTakePhoto: () async {
+                final picked = await ImagePicker().pickImage(
+                  source: ImageSource.camera,
+                );
+                return picked?.path;
+              },
+              onPickLocation: () => _showMockLocationDialog(context),
+              onPickFile: () async {
+                final res = await FilePicker.platform.pickFiles();
+                final file = res?.files.singleOrNull;
+                final path = file?.path;
+                if (path == null || path.isEmpty) return null;
+                return (path: path, name: file!.name);
+              },
             ),
           ),
         )
         .then((_) => chatCtrl.dispose());
+  }
+
+  Future<({double latitude, double longitude, String description})?>
+      _showMockLocationDialog(BuildContext context) {
+    final nameCtrl = TextEditingController(text: '示例位置');
+    final addrCtrl = TextEditingController(text: '39.90420, 116.40740');
+    return showDialog<({double latitude, double longitude, String description})>(
+      context: context,
+      builder: (dialogContext) {
+        return AlertDialog(
+          title: const Text('发送位置'),
+          content: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              TextField(
+                controller: nameCtrl,
+                decoration: const InputDecoration(labelText: '名称'),
+              ),
+              TextField(
+                controller: addrCtrl,
+                decoration: const InputDecoration(labelText: '地址'),
+              ),
+            ],
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: const Text('取消'),
+            ),
+            TextButton(
+              onPressed: () {
+                final desc = jsonEncode({
+                  'name': nameCtrl.text.trim(),
+                  'addr': addrCtrl.text.trim(),
+                });
+                Navigator.pop(dialogContext, (
+                  latitude: 39.9042,
+                  longitude: 116.4074,
+                  description: desc,
+                ));
+              },
+              child: const Text('发送'),
+            ),
+          ],
+        );
+      },
+    ).whenComplete(() {
+      nameCtrl.dispose();
+      addrCtrl.dispose();
+    });
   }
 
   @override

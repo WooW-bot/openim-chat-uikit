@@ -15,12 +15,25 @@ class ChatPage extends StatefulWidget {
     required this.controller,
     required this.title,
     this.onPickImage,
+    this.onTakePhoto,
+    this.onPickLocation,
+    this.onPickFile,
+    this.onVoiceTap,
+    this.onEmojiTap,
+    this.onMoreTap,
     this.onMessageLongPress,
   });
 
   final ChatController controller;
   final String title;
   final Future<String?> Function()? onPickImage;
+  final Future<String?> Function()? onTakePhoto;
+  final Future<({double latitude, double longitude, String description})?>
+      Function()? onPickLocation;
+  final Future<({String path, String name})?> Function()? onPickFile;
+  final VoidCallback? onVoiceTap;
+  final VoidCallback? onEmojiTap;
+  final VoidCallback? onMoreTap;
   final ValueChanged<Message>? onMessageLongPress;
 
   @override
@@ -72,6 +85,15 @@ class _ChatPageState extends State<ChatPage> {
             fontWeight: FontWeight.w500,
           ),
         ),
+        actions: [
+          IconButton(
+            onPressed: widget.onMoreTap,
+            icon: Icon(
+              Icons.more_horiz_rounded,
+              color: theme.primaryTextColor,
+            ),
+          ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
           child: ColoredBox(
@@ -165,13 +187,17 @@ class _ChatPageState extends State<ChatPage> {
                 isSending: isSending,
                 onSend: widget.controller.sendText,
                 onPickImage: widget.onPickImage != null
-                    ? () async {
-                        final path = await widget.onPickImage!();
-                        if (path != null && path.isNotEmpty) {
-                          await widget.controller.sendImage(path);
-                        }
-                      }
+                    ? () => _pickAndSendImage(widget.onPickImage!)
                     : null,
+                onTakePhoto: widget.onTakePhoto != null
+                    ? () => _pickAndSendImage(widget.onTakePhoto!)
+                    : null,
+                onPickLocation: widget.onPickLocation != null
+                    ? _pickAndSendLocation
+                    : null,
+                onPickFile: widget.onPickFile != null ? _pickAndSendFile : null,
+                onVoiceTap: widget.onVoiceTap,
+                onEmojiTap: widget.onEmojiTap,
               );
             },
           ),
@@ -202,6 +228,34 @@ class _ChatPageState extends State<ChatPage> {
     final month = dt.month.toString().padLeft(2, '0');
     final day = dt.day.toString().padLeft(2, '0');
     return '$month/$day $hh:$mm';
+  }
+
+  Future<void> _pickAndSendImage(Future<String?> Function() picker) async {
+    final path = await picker();
+    if (path != null && path.isNotEmpty) {
+      await widget.controller.sendImage(path);
+    }
+  }
+
+  Future<void> _pickAndSendLocation() async {
+    final loc = await widget.onPickLocation!();
+    if (loc != null) {
+      await widget.controller.sendLocation(
+        latitude: loc.latitude,
+        longitude: loc.longitude,
+        description: loc.description,
+      );
+    }
+  }
+
+  Future<void> _pickAndSendFile() async {
+    final file = await widget.onPickFile!();
+    if (file != null && file.path.isNotEmpty && file.name.isNotEmpty) {
+      await widget.controller.sendFile(
+        filePath: file.path,
+        fileName: file.name,
+      );
+    }
   }
 
   void _handleMessageTap(BuildContext context, Message msg) {

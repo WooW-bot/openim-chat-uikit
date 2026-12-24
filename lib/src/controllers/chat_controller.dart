@@ -136,39 +136,11 @@ class ChatController extends ChangeNotifier {
     final trimmed = text.trim();
     if (_disposed || trimmed.isEmpty) return;
 
-    isSending.value = true;
-    Message? draft;
-    try {
-      draft = await OpenIM.iMManager.messageManager.createTextMessage(
-        text: trimmed,
-      );
-      if (_disposed) return;
-
-      draft.status = MessageStatus.sending;
-      _messages.insert(0, draft);
-      _safeNotify();
-
-      final sent = await OpenIM.iMManager.messageManager.sendMessage(
-        message: draft,
-        userID: userID,
-        groupID: groupID,
-        offlinePushInfo: offlinePushInfo ??
-            OfflinePushInfo(title: 'New Message', desc: trimmed),
-      );
-      if (_disposed) return;
-
-      _replaceByClientMsgID(draft.clientMsgID, sent);
-      _safeNotify();
-    } catch (e) {
-      if (_disposed) return;
-      _error = e;
-      if (draft != null) {
-        draft.status = MessageStatus.failed;
-        _safeNotify();
-      }
-    } finally {
-      if (!_disposed) isSending.value = false;
-    }
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createTextMessage(text: trimmed),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: trimmed),
+    );
   }
 
   Future<void> sendImage(
@@ -178,11 +150,60 @@ class ChatController extends ChangeNotifier {
     final cleanPath = imagePath.trim();
     if (_disposed || cleanPath.isEmpty) return;
 
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager
+          .createImageMessageFromFullPath(imagePath: cleanPath),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[图片]'),
+    );
+  }
+
+  Future<void> sendFile({
+    required String filePath,
+    required String fileName,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanPath = filePath.trim();
+    final cleanName = fileName.trim();
+    if (_disposed || cleanPath.isEmpty || cleanName.isEmpty) return;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createFileMessageFromFullPath(
+        filePath: cleanPath,
+        fileName: cleanName,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[文件] $cleanName'),
+    );
+  }
+
+  Future<void> sendLocation({
+    required double latitude,
+    required double longitude,
+    required String description,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    if (_disposed) return;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createLocationMessage(
+        latitude: latitude,
+        longitude: longitude,
+        description: description,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[位置]'),
+    );
+  }
+
+  Future<void> _sendDraft(
+    Future<Message> Function() createDraft, {
+    required OfflinePushInfo offlinePushInfo,
+  }) async {
     isSending.value = true;
     Message? draft;
     try {
-      draft = await OpenIM.iMManager.messageManager
-          .createImageMessageFromFullPath(imagePath: cleanPath);
+      draft = await createDraft();
       if (_disposed) return;
 
       draft.status = MessageStatus.sending;
@@ -193,14 +214,14 @@ class ChatController extends ChangeNotifier {
         message: draft,
         userID: userID,
         groupID: groupID,
-        offlinePushInfo: offlinePushInfo ??
-            OfflinePushInfo(title: 'New Message', desc: '[图片]'),
+        offlinePushInfo: offlinePushInfo,
       );
       if (_disposed) return;
 
       _replaceByClientMsgID(draft.clientMsgID, sent);
       _safeNotify();
-    } catch (e) {
+    } catch (e, stack) {
+      debugPrint('ChatController._sendDraft failed: $e\n$stack');
       if (_disposed) return;
       _error = e;
       if (draft != null) {

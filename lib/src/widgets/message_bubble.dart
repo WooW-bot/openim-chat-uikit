@@ -53,7 +53,7 @@ class MessageBubble extends StatelessWidget {
       );
     }
 
-    final contentWidget = _buildContent(theme);
+    final contentWidget = _buildContent(context, theme);
     if (contentWidget == null) return const SizedBox.shrink();
 
     final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.7;
@@ -125,10 +125,10 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget? _buildContent(ChatThemeData theme) {
+  Widget? _buildContent(BuildContext context, ChatThemeData theme) {
     switch (message.contentType) {
       case MessageType.picture:
-        return _buildPicture(theme);
+        return _buildPicture(context, theme);
       case MessageType.video:
         return _buildVideo(theme);
       case MessageType.voice:
@@ -155,18 +155,53 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
-  Widget _buildPicture(ChatThemeData theme) {
+  Widget _buildPicture(BuildContext context, ChatThemeData theme) {
     final url = message.pictureElem?.snapshotPicture?.url ??
         message.pictureElem?.sourcePicture?.url;
     final localPath = message.pictureElem?.sourcePath;
     final hasUrl = url != null && url.isNotEmpty;
     final hasLocal = localPath != null && localPath.isNotEmpty;
+    final dpr = MediaQuery.devicePixelRatioOf(context);
+    final cacheWidth = (180 * dpr).round();
+
+    Widget? localImage;
+    if (hasLocal) {
+      localImage = Image.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        errorBuilder: (_, __, ___) =>
+            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
+      );
+    }
 
     Widget image;
-    if (hasUrl) {
+    if (hasUrl && hasLocal) {
+      // Keep local preview visible while remote thumbnail loads to avoid flashing a placeholder.
+      image = Stack(
+        fit: StackFit.passthrough,
+        children: [
+          localImage!,
+          Image.network(
+            url,
+            fit: BoxFit.cover,
+            cacheWidth: cacheWidth,
+            gaplessPlayback: true,
+            frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
+              if (wasSynchronouslyLoaded || frame != null) return child;
+              return const SizedBox.shrink();
+            },
+            errorBuilder: (_, __, ___) => const SizedBox.shrink(),
+          ),
+        ],
+      );
+    } else if (hasUrl) {
       image = Image.network(
         url,
         fit: BoxFit.cover,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
         loadingBuilder: (context, child, progress) {
           if (progress == null) return child;
           return _mediaPlaceholder(theme, Icons.image_outlined, 120);
@@ -175,12 +210,7 @@ class MessageBubble extends StatelessWidget {
             _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
       );
     } else if (hasLocal) {
-      image = Image.file(
-        File(localPath),
-        fit: BoxFit.cover,
-        errorBuilder: (_, __, ___) =>
-            _mediaPlaceholder(theme, Icons.broken_image_outlined, 120),
-      );
+      image = localImage!;
     } else {
       image = _mediaPlaceholder(theme, Icons.image_outlined, 120);
     }
