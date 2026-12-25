@@ -1,0 +1,245 @@
+import 'package:flutter/material.dart';
+import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
+
+import '../theme/chat_theme.dart';
+import '../utils/message_formatter.dart';
+import '../widgets/wechat_avatar.dart';
+
+/// WeChat-style local chat history search page powered by `searchLocalMessages`.
+class ChatHistorySearchPage extends StatefulWidget {
+  const ChatHistorySearchPage({
+    super.key,
+    required this.conversationID,
+    this.title = '查找聊天内容',
+    this.onTapMessage,
+  });
+
+  final String conversationID;
+  final String title;
+  final ValueChanged<Message>? onTapMessage;
+
+  @override
+  State<ChatHistorySearchPage> createState() => _ChatHistorySearchPageState();
+}
+
+class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
+  final TextEditingController _ctrl = TextEditingController();
+  final List<Message> _results = [];
+  bool _searching = false;
+  bool _searched = false;
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  Future<void> _search() async {
+    final keyword = _ctrl.text.trim();
+    if (keyword.isEmpty) {
+      setState(() {
+        _results.clear();
+        _searched = false;
+      });
+      return;
+    }
+
+    FocusScope.of(context).unfocus();
+    setState(() {
+      _searching = true;
+      _searched = true;
+    });
+
+    try {
+      final res = await OpenIM.iMManager.messageManager.searchLocalMessages(
+        conversationID: widget.conversationID,
+        keywordList: [keyword],
+        count: 50,
+      );
+      if (!mounted) return;
+      final collected = <Message>[];
+      for (final item in res.searchResultItems ?? const <SearchResultItems>[]) {
+        collected.addAll(item.messageList ?? const <Message>[]);
+      }
+      _results
+        ..clear()
+        ..addAll(collected);
+    } finally {
+      if (mounted) setState(() => _searching = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ChatThemeData.of(context);
+
+    return Scaffold(
+      backgroundColor: theme.pageBackground,
+      appBar: AppBar(
+        backgroundColor: theme.pageBackground,
+        foregroundColor: theme.primaryTextColor,
+        elevation: 0,
+        scrolledUnderElevation: 0,
+        titleSpacing: 0,
+        title: Padding(
+          padding: const EdgeInsets.only(right: 12),
+          child: TextField(
+            controller: _ctrl,
+            autofocus: true,
+            textInputAction: TextInputAction.search,
+            onSubmitted: (_) => _search(),
+            style: TextStyle(color: theme.primaryTextColor, fontSize: 15),
+            decoration: InputDecoration(
+              hintText: widget.title,
+              hintStyle: TextStyle(color: theme.hintTextColor, fontSize: 15),
+              prefixIcon:
+                  Icon(Icons.search, size: 18, color: theme.hintTextColor),
+              suffixIcon: _ctrl.text.isNotEmpty
+                  ? IconButton(
+                      icon: Icon(
+                        Icons.clear_rounded,
+                        size: 18,
+                        color: theme.hintTextColor,
+                      ),
+                      onPressed: () {
+                        _ctrl.clear();
+                        _search();
+                      },
+                    )
+                  : null,
+              filled: true,
+              fillColor: theme.inputFillColor,
+              isDense: true,
+              contentPadding: const EdgeInsets.symmetric(vertical: 8),
+              border: OutlineInputBorder(
+                borderRadius: BorderRadius.circular(6),
+                borderSide: BorderSide.none,
+              ),
+            ),
+          ),
+        ),
+        bottom: PreferredSize(
+          preferredSize: const Size.fromHeight(0.5),
+          child: ColoredBox(
+            color: theme.dividerColor,
+            child: const SizedBox(height: 0.5, width: double.infinity),
+          ),
+        ),
+      ),
+      body: _buildBody(theme),
+    );
+  }
+
+  Widget _buildBody(ChatThemeData theme) {
+    if (_searching) {
+      return const Center(child: CircularProgressIndicator());
+    }
+    if (!_searched) {
+      return Center(
+        child: Text(
+          '输入关键词搜索聊天记录',
+          style: TextStyle(color: theme.secondaryTextColor, fontSize: 14),
+        ),
+      );
+    }
+    if (_results.isEmpty) {
+      return Center(
+        child: Text(
+          '没有找到相关聊天记录',
+          style: TextStyle(color: theme.secondaryTextColor, fontSize: 14),
+        ),
+      );
+    }
+
+    return ListView.separated(
+      itemCount: _results.length,
+      separatorBuilder: (_, __) => ColoredBox(
+        color: theme.surfaceColor,
+        child: Divider(
+          height: 0.5,
+          thickness: 0.5,
+          indent: 68,
+          color: theme.dividerColor,
+        ),
+      ),
+      itemBuilder: (context, index) {
+        final msg = _results[index];
+        final sender = msg.senderNickname?.trim().isNotEmpty == true
+            ? msg.senderNickname!
+            : (msg.sendID ?? '');
+        return Material(
+          color: theme.surfaceColor,
+          child: InkWell(
+            onTap: widget.onTapMessage != null
+                ? () => widget.onTapMessage!(msg)
+                : null,
+            child: Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+              child: Row(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  WeChatAvatar(
+                    url: msg.senderFaceUrl,
+                    name: sender,
+                    size: 40,
+                    radius: 5,
+                  ),
+                  const SizedBox(width: 12),
+                  Expanded(
+                    child: Column(
+                      crossAxisAlignment: CrossAxisAlignment.start,
+                      children: [
+                        Row(
+                          children: [
+                            Expanded(
+                              child: Text(
+                                sender,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.secondaryTextColor,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            Text(
+                              _formatTime(msg.sendTime),
+                              style: TextStyle(
+                                color: theme.hintTextColor,
+                                fontSize: 11,
+                              ),
+                            ),
+                          ],
+                        ),
+                        const SizedBox(height: 4),
+                        Text(
+                          MessageFormatter.bubbleText(msg),
+                          maxLines: 2,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: theme.primaryTextColor,
+                            fontSize: 15,
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        );
+      },
+    );
+  }
+
+  static String _formatTime(int? millis) {
+    if (millis == null || millis <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+    final mm = dt.month.toString().padLeft(2, '0');
+    final dd = dt.day.toString().padLeft(2, '0');
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final min = dt.minute.toString().padLeft(2, '0');
+    return '$mm/$dd $hh:$min';
+  }
+}

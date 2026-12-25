@@ -4,6 +4,8 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
 import '../widgets/wechat_avatar.dart';
+import 'chat_history_search_page.dart';
+import 'group_members_page.dart';
 
 /// WeChat-style conversation settings page (opened from `ChatPage`'s `•••`).
 ///
@@ -13,12 +15,14 @@ class ChatSettingsPage extends StatefulWidget {
   const ChatSettingsPage({
     super.key,
     required this.conversation,
+    this.availableFriends = const [],
     this.onChanged,
     this.onCleared,
     this.onLeftGroup,
   });
 
   final ConversationInfo conversation;
+  final List<FriendInfo> availableFriends;
   final VoidCallback? onChanged;
   final VoidCallback? onCleared;
   final VoidCallback? onLeftGroup;
@@ -99,6 +103,118 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  bool get _canManageMembers {
+    final selfId = OpenIM.iMManager.userID;
+    return _members.any(
+      (m) => m.userID == selfId && (m.roleLevel == 100 || m.roleLevel == 60),
+    );
+  }
+
+  Future<void> _inviteFriends() async {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty) return;
+
+    final memberIds = _members.map((m) => m.userID).whereType<String>().toSet();
+    final candidates = widget.availableFriends
+        .where((f) => !memberIds.contains(f.userID ?? f.friendUserID))
+        .toList();
+    if (candidates.isEmpty) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(content: Text('没有可邀请的好友')),
+      );
+      return;
+    }
+
+    final selected = <String>{};
+    final confirmed = await showModalBottomSheet<bool>(
+      context: context,
+      builder: (sheetContext) => StatefulBuilder(
+        builder: (ctx, setModalState) => SafeArea(
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 16, vertical: 10),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                  children: [
+                    const Text(
+                      '邀请好友进群',
+                      style:
+                          TextStyle(fontSize: 16, fontWeight: FontWeight.w500),
+                    ),
+                    TextButton(
+                      onPressed: selected.isEmpty
+                          ? null
+                          : () => Navigator.pop(ctx, true),
+                      child: Text('确定(${selected.length})'),
+                    ),
+                  ],
+                ),
+              ),
+              Flexible(
+                child: ListView(
+                  shrinkWrap: true,
+                  children: [
+                    for (final f in candidates)
+                      CheckboxListTile(
+                        value: selected
+                            .contains(f.userID ?? f.friendUserID ?? ''),
+                        title: Text(
+                          f.remark?.trim().isNotEmpty == true
+                              ? f.remark!
+                              : (f.nickname ?? f.userID ?? ''),
+                        ),
+                        onChanged: (checked) {
+                          final id = f.userID ?? f.friendUserID ?? '';
+                          if (id.isEmpty) return;
+                          setModalState(() {
+                            if (checked == true) {
+                              selected.add(id);
+                            } else {
+                              selected.remove(id);
+                            }
+                          });
+                        },
+                      ),
+                  ],
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    if (confirmed != true || selected.isEmpty) return;
+
+    await OpenIM.iMManager.groupManager.inviteUserToGroup(
+      groupID: gid,
+      userIDList: selected.toList(),
+    );
+    widget.onChanged?.call();
+    await _loadMembers();
+  }
+
+  void _openMembersPage({bool kickMode = false}) {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty) return;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        builder: (_) => GroupMembersPage(
+          groupID: gid,
+          canKick: _canManageMembers,
+          kickMode: kickMode,
+          onChanged: () {
+            _loadMembers();
+            widget.onChanged?.call();
+          },
+        ),
+      ),
+    );
   }
 
   Future<void> _renameGroup() async {
@@ -298,37 +414,80 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
             Container(
               color: theme.surfaceColor,
               padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 14),
-              child: Wrap(
-                spacing: 14,
-                runSpacing: 12,
+              child: Column(
                 children: [
-                  for (final m in _members)
-                    SizedBox(
-                      width: 52,
-                      child: Column(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          WeChatAvatar(
-                            url: m.faceURL,
-                            name: m.nickname ?? m.userID,
-                            size: 46,
-                            radius: 6,
+                  Align(
+                    alignment: Alignment.centerLeft,
+                    child: Wrap(
+                      spacing: 14,
+                      runSpacing: 12,
+                      children: [
+                        for (final m in _members)
+                          SizedBox(
+                            width: 52,
+                            child: Column(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                WeChatAvatar(
+                                  url: m.faceURL,
+                                  name: m.nickname ?? m.userID,
+                                  size: 46,
+                                  radius: 6,
+                                ),
+                                const SizedBox(height: 4),
+                                Text(
+                                  m.nickname?.trim().isNotEmpty == true
+                                      ? m.nickname!
+                                      : (m.userID ?? ''),
+                                  maxLines: 1,
+                                  overflow: TextOverflow.ellipsis,
+                                  style: TextStyle(
+                                    color: theme.secondaryTextColor,
+                                    fontSize: 11,
+                                  ),
+                                ),
+                              ],
+                            ),
                           ),
-                          const SizedBox(height: 4),
+                        if (widget.availableFriends.isNotEmpty)
+                          _gridActionTile(
+                            theme: theme,
+                            icon: Icons.add_rounded,
+                            onTap: _inviteFriends,
+                          ),
+                        if (_canManageMembers)
+                          _gridActionTile(
+                            theme: theme,
+                            icon: Icons.remove_rounded,
+                            onTap: () => _openMembersPage(kickMode: true),
+                          ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 10),
+                  InkWell(
+                    onTap: () => _openMembersPage(),
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(vertical: 4),
+                      child: Row(
+                        mainAxisAlignment: MainAxisAlignment.center,
+                        children: [
                           Text(
-                            m.nickname?.trim().isNotEmpty == true
-                                ? m.nickname!
-                                : (m.userID ?? ''),
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
+                            '查看更多群成员',
                             style: TextStyle(
                               color: theme.secondaryTextColor,
-                              fontSize: 11,
+                              fontSize: 13,
                             ),
+                          ),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            size: 16,
+                            color: theme.secondaryTextColor,
                           ),
                         ],
                       ),
                     ),
+                  ),
                 ],
               ),
             ),
@@ -374,6 +533,45 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
               ),
             ),
           ],
+          const SizedBox(height: 8),
+          Material(
+            color: theme.surfaceColor,
+            child: InkWell(
+              onTap: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => ChatHistorySearchPage(
+                      conversationID: info.conversationID,
+                    ),
+                  ),
+                );
+              },
+              child: SizedBox(
+                height: 54,
+                child: Padding(
+                  padding: const EdgeInsets.symmetric(horizontal: 16),
+                  child: Row(
+                    children: [
+                      Expanded(
+                        child: Text(
+                          '查找聊天内容',
+                          style: TextStyle(
+                            color: theme.primaryTextColor,
+                            fontSize: 16,
+                          ),
+                        ),
+                      ),
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: theme.hintTextColor,
+                        size: 20,
+                      ),
+                    ],
+                  ),
+                ),
+              ),
+            ),
+          ),
           const SizedBox(height: 8),
           _switchRow(
             theme: theme,
@@ -441,6 +639,32 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
             ),
           ],
         ],
+      ),
+    );
+  }
+
+  Widget _gridActionTile({
+    required ChatThemeData theme,
+    required IconData icon,
+    required VoidCallback onTap,
+  }) {
+    return GestureDetector(
+      onTap: onTap,
+      child: SizedBox(
+        width: 52,
+        child: Container(
+          width: 46,
+          height: 46,
+          margin: const EdgeInsets.symmetric(horizontal: 3),
+          decoration: BoxDecoration(
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: theme.dividerColor,
+              width: 1,
+            ),
+          ),
+          child: Icon(icon, color: theme.secondaryTextColor, size: 24),
+        ),
       ),
     );
   }

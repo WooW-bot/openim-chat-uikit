@@ -349,6 +349,7 @@ class _HomePageState extends State<_HomePage> {
                   MaterialPageRoute(
                     builder: (_) => ChatSettingsPage(
                       conversation: info,
+                      availableFriends: _contactsCtrl.friends,
                       onChanged: _conversationCtrl.load,
                       onCleared: () {
                         chatCtrl.loadInitial();
