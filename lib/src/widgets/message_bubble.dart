@@ -17,6 +17,7 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     required this.isSelf,
     this.showSenderName = false,
+    this.showReadStatus = false,
     this.onTap,
     this.onLongPress,
     this.onRetry,
@@ -25,6 +26,7 @@ class MessageBubble extends StatelessWidget {
   final Message message;
   final bool isSelf;
   final bool showSenderName;
+  final bool showReadStatus;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onRetry;
@@ -767,7 +769,15 @@ class MessageBubble extends StatelessWidget {
           ),
         );
       default:
-        return null;
+        if (!showReadStatus) return null;
+        final isRead = message.isRead ?? false;
+        return Text(
+          isRead ? '已读' : '未读',
+          style: TextStyle(
+            color: isRead ? theme.hintTextColor : theme.primaryColor,
+            fontSize: 10,
+          ),
+        );
     }
   }
 }

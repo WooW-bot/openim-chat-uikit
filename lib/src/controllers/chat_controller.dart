@@ -30,6 +30,12 @@ class ChatController extends ChangeNotifier {
         final id = msg.clientMsgID;
         if (id != null) _removeByClientMsgID(id);
       });
+      _readReceiptSub = eventBridge.c2cReadReceipts.listen(_applyReadReceipts);
+      _inputStatusSub = eventBridge.inputStatusChanged.listen((data) {
+        if (!_disposed && data.conversationID == conversationID) {
+          peerTyping.value = (data.platformIDs?.isNotEmpty ?? false);
+        }
+      });
     }
   }
 
@@ -43,10 +49,13 @@ class ChatController extends ChangeNotifier {
   final ValueNotifier<bool> isSending = ValueNotifier<bool>(false);
   final ValueNotifier<int> scrollToBottomTick = ValueNotifier<int>(0);
   final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
+  final ValueNotifier<bool> peerTyping = ValueNotifier<bool>(false);
 
   StreamSubscription<Message>? _newMsgSub;
   StreamSubscription<RevokedInfo>? _revokedSub;
   StreamSubscription<Message>? _deletedSub;
+  StreamSubscription<List<ReadReceiptInfo>>? _readReceiptSub;
+  StreamSubscription<InputStatusChangedData>? _inputStatusSub;
 
   bool _isLoading = false;
   bool _isLoadingMore = false;
@@ -421,6 +430,24 @@ class ChatController extends ChangeNotifier {
     return false;
   }
 
+  void _applyReadReceipts(List<ReadReceiptInfo> receipts) {
+    if (_disposed) return;
+    var changed = false;
+    for (final r in receipts) {
+      final ids = r.msgIDList;
+      if (ids == null || ids.isEmpty) continue;
+      for (final msg in _messages) {
+        if (msg.clientMsgID != null &&
+            ids.contains(msg.clientMsgID) &&
+            msg.isRead != true) {
+          msg.isRead = true;
+          changed = true;
+        }
+      }
+    }
+    if (changed) _safeNotify();
+  }
+
   void _markRevoked(String id) {
     final idx = _messages.indexWhere((m) => m.clientMsgID == id);
     if (idx >= 0) {
@@ -455,9 +482,12 @@ class ChatController extends ChangeNotifier {
     _newMsgSub?.cancel();
     _revokedSub?.cancel();
     _deletedSub?.cancel();
+    _readReceiptSub?.cancel();
+    _inputStatusSub?.cancel();
     isSending.dispose();
     scrollToBottomTick.dispose();
     quotingMessage.dispose();
+    peerTyping.dispose();
     super.dispose();
   }
 }

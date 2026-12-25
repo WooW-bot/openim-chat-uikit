@@ -30,6 +30,8 @@
 	<string>Select photos to send in chat.</string>
 	<key>NSCameraUsageDescription</key>
 	<string>Take photos to send in chat.</string>
+	<key>NSMicrophoneUsageDescription</key>
+	<string>Record voice messages to send in chat.</string>
 	<key>NSAppTransportSecurity</key>
 	<dict>
 		<key>NSAllowsLocalNetworking</key>

@@ -19,6 +19,9 @@ class UIKitEventBridge {
   final _newMessages = StreamController<Message>.broadcast();
   final _revokedMessages = StreamController<RevokedInfo>.broadcast();
   final _deletedMessages = StreamController<Message>.broadcast();
+  final _c2cReadReceipts = StreamController<List<ReadReceiptInfo>>.broadcast();
+  final _inputStatusChanged =
+      StreamController<InputStatusChangedData>.broadcast();
   final _friendAdded = StreamController<FriendInfo>.broadcast();
   final _friendDeleted = StreamController<FriendInfo>.broadcast();
   final _friendInfoChanged = StreamController<FriendInfo>.broadcast();
@@ -37,6 +40,10 @@ class UIKitEventBridge {
   Stream<Message> get newMessages => _newMessages.stream;
   Stream<RevokedInfo> get revokedMessages => _revokedMessages.stream;
   Stream<Message> get deletedMessages => _deletedMessages.stream;
+  Stream<List<ReadReceiptInfo>> get c2cReadReceipts =>
+      _c2cReadReceipts.stream;
+  Stream<InputStatusChangedData> get inputStatusChanged =>
+      _inputStatusChanged.stream;
   Stream<FriendInfo> get friendAdded => _friendAdded.stream;
   Stream<FriendInfo> get friendDeleted => _friendDeleted.stream;
   Stream<FriendInfo> get friendInfoChanged => _friendInfoChanged.stream;
@@ -68,6 +75,11 @@ class UIKitEventBridge {
               _totalUnreadChanged.add(count);
             }
           },
+          onInputStatusChanged: (data) {
+            if (!_inputStatusChanged.isClosed) {
+              _inputStatusChanged.add(data);
+            }
+          },
         ),
       ),
       OpenIM.iMManager.messageManager.setAdvancedMsgListener(
@@ -83,6 +95,9 @@ class UIKitEventBridge {
           },
           onMsgDeleted: (msg) {
             if (!_deletedMessages.isClosed) _deletedMessages.add(msg);
+          },
+          onRecvC2CReadReceipt: (list) {
+            if (!_c2cReadReceipts.isClosed) _c2cReadReceipts.add(list);
           },
         ),
       ),
@@ -122,6 +137,8 @@ class UIKitEventBridge {
       _newMessages.close(),
       _revokedMessages.close(),
       _deletedMessages.close(),
+      _c2cReadReceipts.close(),
+      _inputStatusChanged.close(),
       _friendAdded.close(),
       _friendDeleted.close(),
       _friendInfoChanged.close(),

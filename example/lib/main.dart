@@ -5,7 +5,10 @@ import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:image_picker/image_picker.dart';
+import 'package:just_audio/just_audio.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
+import 'package:record/record.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -192,6 +195,11 @@ class _HomePage extends StatefulWidget {
 class _HomePageState extends State<_HomePage> {
   late final ConversationController _conversationCtrl;
   late final ContactsController _contactsCtrl;
+  final AudioRecorder _recorder = AudioRecorder();
+  final AudioPlayer _player = AudioPlayer();
+  DateTime? _recordStartedAt;
+  String? _recordingPath;
+  String? _playingMsgId;
   int _tabIndex = 0;
 
   @override
@@ -207,7 +215,75 @@ class _HomePageState extends State<_HomePage> {
   void dispose() {
     _conversationCtrl.dispose();
     _contactsCtrl.dispose();
+    _recorder.dispose();
+    _player.dispose();
     super.dispose();
+  }
+
+  Future<void> _startRecording() async {
+    if (!await _recorder.hasPermission()) return;
+    final path =
+        '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
+    _recordingPath = path;
+    _recordStartedAt = DateTime.now();
+    await _recorder.start(
+      const RecordConfig(encoder: AudioEncoder.aacLc),
+      path: path,
+    );
+  }
+
+  Future<({String path, int duration})?> _stopRecording(bool cancelled) async {
+    final startedAt = _recordStartedAt;
+    _recordStartedAt = null;
+    final path = await _recorder.stop() ?? _recordingPath;
+    _recordingPath = null;
+    if (path == null || path.isEmpty) return null;
+
+    if (cancelled) {
+      try {
+        final f = File(path);
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+      return null;
+    }
+
+    final secs = startedAt != null
+        ? DateTime.now().difference(startedAt).inSeconds
+        : 1;
+    return (path: path, duration: secs < 1 ? 1 : secs);
+  }
+
+  Future<void> _toggleVoicePlay(Message msg) async {
+    final id = msg.clientMsgID;
+    if (_playingMsgId == id && _player.playing) {
+      await _player.stop();
+      _playingMsgId = null;
+      return;
+    }
+    final local = msg.soundElem?.soundPath;
+    final remote = msg.soundElem?.sourceUrl;
+    _playingMsgId = id;
+    try {
+      if (local != null && local.isNotEmpty && File(local).existsSync()) {
+        await _player.setFilePath(local);
+      } else if (remote != null && remote.isNotEmpty) {
+        await _player.setUrl(remote);
+      } else {
+        return;
+      }
+      await _player.play();
+    } catch (e) {
+      debugPrint('voice play failed: $e');
+    }
+  }
+
+  Future<void> _openExternalUrl(String? rawUrl) async {
+    final trimmed = rawUrl?.trim();
+    if (trimmed == null || trimmed.isEmpty) return;
+    final uri = Uri.tryParse(trimmed);
+    if (uri != null) {
+      await launchUrl(uri, mode: LaunchMode.externalApplication);
+    }
   }
 
   void _openChat(ConversationInfo info) {
@@ -263,6 +339,11 @@ class _HomePageState extends State<_HomePage> {
                   ),
                 );
               },
+              onRecordStart: _startRecording,
+              onRecordStop: _stopRecording,
+              onTapVoice: _toggleVoicePlay,
+              onTapFile: (msg) => _openExternalUrl(msg.fileElem?.sourceUrl),
+              onTapVideo: (msg) => _openExternalUrl(msg.videoElem?.videoUrl),
               onMoreTap: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
@@ -272,6 +353,10 @@ class _HomePageState extends State<_HomePage> {
                       onCleared: () {
                         chatCtrl.loadInitial();
                         _conversationCtrl.load();
+                      },
+                      onLeftGroup: () {
+                        _conversationCtrl.load();
+                        Navigator.of(context).pop();
                       },
                     ),
                   ),

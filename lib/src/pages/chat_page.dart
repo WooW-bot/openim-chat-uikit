@@ -31,6 +31,7 @@ class ChatPage extends StatefulWidget {
     this.onTapFile,
     this.onTapLocation,
     this.onTapCard,
+    this.onTapVoice,
     this.onMessageLongPress,
   });
 
@@ -52,6 +53,7 @@ class ChatPage extends StatefulWidget {
   final ValueChanged<Message>? onTapFile;
   final ValueChanged<Message>? onTapLocation;
   final ValueChanged<CardElem>? onTapCard;
+  final ValueChanged<Message>? onTapVoice;
   final ValueChanged<Message>? onMessageLongPress;
 
   @override
@@ -110,12 +112,15 @@ class _ChatPageState extends State<ChatPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
+        title: ValueListenableBuilder<bool>(
+          valueListenable: widget.controller.peerTyping,
+          builder: (_, typing, __) => Text(
+            typing ? '对方正在输入...' : widget.title,
+            style: TextStyle(
+              color: theme.primaryTextColor,
+              fontSize: 17,
+              fontWeight: FontWeight.w500,
+            ),
           ),
         ),
         actions: [
@@ -180,6 +185,7 @@ class _ChatPageState extends State<ChatPage> {
                       message: msg,
                       isSelf: isSelf,
                       showSenderName: isGroup && !isSelf,
+                      showReadStatus: !isGroup && isSelf,
                       onTap: () => _handleMessageTap(context, msg),
                       onRetry: () => widget.controller.retrySend(msg),
                       onLongPress: () {
@@ -490,6 +496,8 @@ class _ChatPageState extends State<ChatPage> {
       case MessageType.card:
         final card = msg.cardElem;
         if (card != null) widget.onTapCard?.call(card);
+      case MessageType.voice:
+        widget.onTapVoice?.call(msg);
       case MessageType.video:
         widget.onTapVideo?.call(msg);
       case MessageType.file:
