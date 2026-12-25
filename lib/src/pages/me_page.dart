@@ -11,12 +11,16 @@ class MePage extends StatelessWidget {
     required this.userInfo,
     this.themeMode = ThemeMode.system,
     this.onThemeModeChanged,
+    this.onTapProfile,
+    this.onTapBlacklist,
     this.onLogout,
   });
 
   final UserInfo? userInfo;
   final ThemeMode themeMode;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
+  final VoidCallback? onTapProfile;
+  final VoidCallback? onTapBlacklist;
   final Future<void> Function()? onLogout;
 
   String get _displayName {
@@ -109,54 +113,104 @@ class MePage extends StatelessWidget {
       body: ListView(
         padding: EdgeInsets.zero,
         children: [
-          Container(
+          Material(
             color: theme.surfaceColor,
-            padding: EdgeInsets.fromLTRB(
-              20,
-              MediaQuery.paddingOf(context).top + 28,
-              20,
-              28,
-            ),
-            child: Row(
-              children: [
-                WeChatAvatar(
-                  url: userInfo?.faceURL,
-                  name: _displayName,
-                  size: 64,
-                  radius: 6,
+            child: InkWell(
+              onTap: onTapProfile,
+              child: Padding(
+                padding: EdgeInsets.fromLTRB(
+                  20,
+                  MediaQuery.paddingOf(context).top + 28,
+                  20,
+                  28,
                 ),
-                const SizedBox(width: 16),
-                Expanded(
-                  child: Column(
-                    crossAxisAlignment: CrossAxisAlignment.start,
-                    children: [
-                      Text(
-                        _displayName,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: theme.primaryTextColor,
-                          fontSize: 20,
-                          fontWeight: FontWeight.w600,
-                        ),
+                child: Row(
+                  children: [
+                    WeChatAvatar(
+                      url: userInfo?.faceURL,
+                      name: _displayName,
+                      size: 64,
+                      radius: 6,
+                    ),
+                    const SizedBox(width: 16),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(
+                            _displayName,
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.primaryTextColor,
+                              fontSize: 20,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const SizedBox(height: 6),
+                          Text(
+                            'ID: $_userID',
+                            maxLines: 1,
+                            overflow: TextOverflow.ellipsis,
+                            style: TextStyle(
+                              color: theme.secondaryTextColor,
+                              fontSize: 13,
+                            ),
+                          ),
+                        ],
                       ),
-                      const SizedBox(height: 6),
-                      Text(
-                        'ID: $_userID',
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 13,
-                        ),
+                    ),
+                    if (onTapProfile != null)
+                      Icon(
+                        Icons.chevron_right_rounded,
+                        color: theme.hintTextColor,
+                        size: 20,
                       ),
-                    ],
-                  ),
+                  ],
                 ),
-              ],
+              ),
             ),
           ),
           const SizedBox(height: 8),
+          if (onTapBlacklist != null) ...[
+            Material(
+              color: theme.surfaceColor,
+              child: InkWell(
+                onTap: onTapBlacklist,
+                child: SizedBox(
+                  height: 54,
+                  child: Padding(
+                    padding: const EdgeInsets.symmetric(horizontal: 16),
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.block_outlined,
+                          color: theme.primaryTextColor,
+                          size: 22,
+                        ),
+                        const SizedBox(width: 12),
+                        Expanded(
+                          child: Text(
+                            '通讯录黑名单',
+                            style: TextStyle(
+                              color: theme.primaryTextColor,
+                              fontSize: 16,
+                            ),
+                          ),
+                        ),
+                        Icon(
+                          Icons.chevron_right_rounded,
+                          color: theme.hintTextColor,
+                          size: 20,
+                        ),
+                      ],
+                    ),
+                  ),
+                ),
+              ),
+            ),
+            const SizedBox(height: 8),
+          ],
           if (onThemeModeChanged != null) ...[
             Material(
               color: theme.surfaceColor,

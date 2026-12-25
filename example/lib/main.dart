@@ -541,6 +541,27 @@ class _HomePageState extends State<_HomePage> {
               userInfo: OpenIM.iMManager.userInfo,
               themeMode: mode,
               onThemeModeChanged: (next) => _themeMode.value = next,
+              onTapProfile: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => EditProfilePage(
+                      userInfo: OpenIM.iMManager.userInfo,
+                      onSaved: () {
+                        if (mounted) setState(() {});
+                      },
+                    ),
+                  ),
+                );
+              },
+              onTapBlacklist: () {
+                Navigator.of(context).push(
+                  MaterialPageRoute(
+                    builder: (_) => BlacklistPage(
+                      onChanged: _contactsCtrl.load,
+                    ),
+                  ),
+                );
+              },
               onLogout: _logout,
             ),
           ),
