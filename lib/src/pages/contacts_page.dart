@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -77,12 +78,27 @@ class _ContactsPageState extends State<ContactsPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
+        title: ListenableBuilder(
+          listenable: widget.controller,
+          builder: (_, __) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.controller.isLoading) ...[
+                const CupertinoActivityIndicator(radius: 7),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  widget.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.primaryTextColor,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         actions: [
@@ -111,7 +127,7 @@ class _ContactsPageState extends State<ContactsPage> {
           final totalCount = widget.controller.friends.length;
 
           if (widget.controller.isLoading && totalCount == 0) {
-            return const Center(child: CircularProgressIndicator());
+            return const SizedBox.shrink();
           }
 
           final rows = <Widget>[

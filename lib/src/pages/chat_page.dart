@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
@@ -17,6 +18,8 @@ class ChatPage extends StatefulWidget {
     super.key,
     required this.controller,
     required this.title,
+    this.initialDraft,
+    this.showMessageTime = false,
     this.onPickImage,
     this.onPickImages,
     this.onTakePhoto,
@@ -37,6 +40,8 @@ class ChatPage extends StatefulWidget {
 
   final ChatController controller;
   final String title;
+  final String? initialDraft;
+  final bool showMessageTime;
   final Future<String?> Function()? onPickImage;
   final Future<List<String>> Function()? onPickImages;
   final Future<String?> Function()? onTakePhoto;
@@ -61,31 +66,80 @@ class ChatPage extends StatefulWidget {
 }
 
 class _ChatPageState extends State<ChatPage> {
+  static const ValueKey<String> _centerKey = ValueKey<String>('chat_center');
   final ScrollController _scrollController = ScrollController();
   final TextEditingController _inputController = TextEditingController();
+  final FocusNode _inputFocusNode = FocusNode();
   final List<AtUserInfo> _pendingMentions = [];
   bool _mentionSheetOpen = false;
 
   @override
   void initState() {
     super.initState();
+    final draft = MessageFormatter.parseDraftText(widget.initialDraft);
+    widget.controller.seedDraft(widget.initialDraft);
+    if (draft.isNotEmpty) {
+      _inputController.value = TextEditingValue(
+        text: draft,
+        selection: TextSelection.collapsed(offset: draft.length),
+      );
+    }
+    _inputController.addListener(_onInputChanged);
     _scrollController.addListener(_onScroll);
     widget.controller.scrollToBottomTick.addListener(_scrollToBottom);
+    widget.controller.incomingMessageTick
+        .addListener(_scrollToBottomIfNearEnd);
     widget.controller.loadInitial();
   }
 
+  void _onInputChanged() {
+    if (_inputController.text.isNotEmpty) {
+      widget.controller.reportTyping();
+    }
+  }
+
   void _scrollToBottom() {
+    widget.controller.isNearBottom = true;
+    widget.controller.markAllReadAndClearPending();
     if (!_scrollController.hasClients) return;
-    _scrollController.animateTo(
-      0,
+    final target = _scrollController.position.minScrollExtent;
+    _scrollController
+        .animateTo(
+      target,
       duration: const Duration(milliseconds: 220),
       curve: Curves.easeOut,
-    );
+    )
+        .whenComplete(() {
+      if (!mounted) return;
+      if (_scrollController.hasClients &&
+          _scrollController.position.pixels <=
+              _scrollController.position.minScrollExtent + 2) {
+        widget.controller.resetScrollAnchor();
+      }
+    });
+  }
+
+  void _scrollToBottomIfNearEnd() {
+    if (!_scrollController.hasClients) return;
+    // Only auto-scroll if the user is already near the latest message.
+    final pos = _scrollController.position;
+    if (pos.pixels - pos.minScrollExtent < 180) {
+      _scrollToBottom();
+    }
   }
 
   void _onScroll() {
     if (!_scrollController.hasClients) return;
     final pos = _scrollController.position;
+    final nearBottom = (pos.pixels - pos.minScrollExtent) < 180;
+    widget.controller.isNearBottom = nearBottom;
+    if (nearBottom) {
+      widget.controller.markAllReadAndClearPending();
+      if (widget.controller.pendingNewOffset > 0 &&
+          pos.pixels <= pos.minScrollExtent + 2) {
+        widget.controller.resetScrollAnchor();
+      }
+    }
     if (pos.pixels >= pos.maxScrollExtent - 160) {
       widget.controller.loadMore();
     }
@@ -93,10 +147,15 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _inputController.removeListener(_onInputChanged);
+    widget.controller.saveDraft(_inputController.text);
     widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
+    widget.controller.incomingMessageTick
+        .removeListener(_scrollToBottomIfNearEnd);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _inputController.dispose();
+    _inputFocusNode.dispose();
     super.dispose();
   }
 
@@ -112,14 +171,29 @@ class _ChatPageState extends State<ChatPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: ValueListenableBuilder<bool>(
-          valueListenable: widget.controller.peerTyping,
-          builder: (_, typing, __) => Text(
-            typing ? '对方正在输入...' : widget.title,
-            style: TextStyle(
-              color: theme.primaryTextColor,
-              fontSize: 17,
-              fontWeight: FontWeight.w500,
+        title: ListenableBuilder(
+          listenable: widget.controller,
+          builder: (_, __) => ValueListenableBuilder<bool>(
+            valueListenable: widget.controller.peerTyping,
+            builder: (_, typing, __) => Row(
+              mainAxisSize: MainAxisSize.min,
+              children: [
+                if (widget.controller.isLoading) ...[
+                  const CupertinoActivityIndicator(radius: 7),
+                  const SizedBox(width: 6),
+                ],
+                Flexible(
+                  child: Text(
+                    typing ? '对方正在输入...' : widget.title,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                ),
+              ],
             ),
           ),
         ),
@@ -140,83 +214,177 @@ class _ChatPageState extends State<ChatPage> {
           ),
         ),
       ),
-      body: GestureDetector(
-        onTap: () => FocusScope.of(context).unfocus(),
-        child: Column(
-          children: [
-            Expanded(
-            child: ListenableBuilder(
+      body: Column(
+        children: [
+          Expanded(
+            child: Stack(
+              children: [
+                GestureDetector(
+                  behavior: HitTestBehavior.translucent,
+                  onTap: () => FocusScope.of(context).unfocus(),
+                  child: ListenableBuilder(
               listenable: widget.controller,
               builder: (context, _) {
                 final messages = widget.controller.messages;
-                if (widget.controller.isLoading && messages.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
-                }
 
-                return ListView.builder(
-                  controller: _scrollController,
-                  reverse: true,
-                  padding: const EdgeInsets.symmetric(vertical: 8),
-                  itemCount: messages.length +
-                      (widget.controller.isLoadingMore ? 1 : 0),
-                  itemBuilder: (context, index) {
-                    if (index >= messages.length) {
-                      return const Padding(
-                        padding: EdgeInsets.symmetric(vertical: 12),
-                        child: Center(
-                          child: SizedBox(
-                            width: 18,
-                            height: 18,
-                            child: CircularProgressIndicator(strokeWidth: 2),
+                final isGroup = widget.controller.groupID != null &&
+                    widget.controller.groupID!.isNotEmpty;
+                final split = widget.controller.pendingNewOffset
+                    .clamp(0, messages.length);
+
+                Widget buildMessageItem(int msgIndex) {
+                  final msg = messages[msgIndex];
+                  final isSelf = widget.controller.isSelf(msg);
+                  final showTime = _shouldShowTime(messages, msgIndex);
+                  final reEditText = widget.controller.revokedTextFor(msg);
+                  final bubble = MessageBubble(
+                    key: msg.clientMsgID != null
+                        ? ValueKey(msg.clientMsgID)
+                        : null,
+                    message: msg,
+                    isSelf: isSelf,
+                    showSenderName: isGroup && !isSelf,
+                    showReadStatus: !isGroup && isSelf,
+                    showMessageTime: widget.showMessageTime,
+                    onTap: () => _handleMessageTap(context, msg),
+                    onRetry: () => widget.controller.retrySend(msg),
+                    onReEdit: reEditText != null
+                        ? () {
+                            _inputController.value = TextEditingValue(
+                              text: reEditText,
+                              selection: TextSelection.collapsed(
+                                offset: reEditText.length,
+                              ),
+                            );
+                            _inputFocusNode.requestFocus();
+                          }
+                        : null,
+                    onLongPress: () {
+                      if (widget.onMessageLongPress != null) {
+                        widget.onMessageLongPress!(msg);
+                      } else {
+                        _showDefaultActions(context, msg, isSelf);
+                      }
+                    },
+                  );
+
+                  if (!showTime) return bubble;
+                  return Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Padding(
+                        padding: const EdgeInsets.only(top: 12, bottom: 4),
+                        child: Text(
+                          MessageFormatter.formatTime(
+                            msg.sendTime,
+                            showTimeForOlder: true,
+                          ),
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 11,
                           ),
                         ),
-                      );
-                    }
+                      ),
+                      bubble,
+                    ],
+                  );
+                }
 
-                    final msg = messages[index];
-                    final isSelf = widget.controller.isSelf(msg);
-                    final isGroup = widget.controller.groupID != null &&
-                        widget.controller.groupID!.isNotEmpty;
-                    final showTime = _shouldShowTime(messages, index);
-                    final bubble = MessageBubble(
-                      key: msg.clientMsgID != null
-                          ? ValueKey(msg.clientMsgID)
-                          : null,
-                      message: msg,
-                      isSelf: isSelf,
-                      showSenderName: isGroup && !isSelf,
-                      showReadStatus: !isGroup && isSelf,
-                      onTap: () => _handleMessageTap(context, msg),
-                      onRetry: () => widget.controller.retrySend(msg),
-                      onLongPress: () {
-                        if (widget.onMessageLongPress != null) {
-                          widget.onMessageLongPress!(msg);
-                        } else {
-                          _showDefaultActions(context, msg, isSelf);
-                        }
-                      },
-                    );
+                final olderCount = messages.length -
+                    split +
+                    (widget.controller.isLoadingMore ? 1 : 0);
 
-                    if (!showTime) return bubble;
-                    return Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        Padding(
-                          padding: const EdgeInsets.only(top: 12, bottom: 4),
-                          child: Text(
-                            _formatMessageTime(msg.sendTime),
-                            style: TextStyle(
-                              color: theme.secondaryTextColor,
-                              fontSize: 11,
+                return CustomScrollView(
+                  controller: _scrollController,
+                  reverse: true,
+                  center: _centerKey,
+                  slivers: [
+                    SliverPadding(
+                      padding: const EdgeInsets.only(bottom: 8),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) => buildMessageItem(split - 1 - index),
+                          childCount: split,
+                        ),
+                      ),
+                    ),
+                    SliverPadding(
+                      key: _centerKey,
+                      padding: const EdgeInsets.only(top: 8),
+                      sliver: SliverList(
+                        delegate: SliverChildBuilderDelegate(
+                          (context, index) {
+                            final msgIndex = split + index;
+                            if (msgIndex >= messages.length) {
+                              return const Padding(
+                                padding: EdgeInsets.symmetric(vertical: 12),
+                                child: Center(
+                                  child: SizedBox(
+                                    width: 18,
+                                    height: 18,
+                                    child: CircularProgressIndicator(
+                                      strokeWidth: 2,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            }
+                            return buildMessageItem(msgIndex);
+                          },
+                          childCount: olderCount,
+                        ),
+                      ),
+                    ),
+                  ],
+                );
+              },
+              ),
+            ),
+                Positioned(
+                  right: 12,
+                  bottom: 12,
+                  child: ValueListenableBuilder<int>(
+                    valueListenable: widget.controller.unreadWhileAway,
+                    builder: (context, count, _) {
+                      if (count <= 0) return const SizedBox.shrink();
+                      return Material(
+                        color: theme.surfaceColor,
+                        elevation: 2,
+                        borderRadius: BorderRadius.circular(18),
+                        child: InkWell(
+                          borderRadius: BorderRadius.circular(18),
+                          onTap: _scrollToBottom,
+                          child: Padding(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 7,
+                            ),
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Icon(
+                                  Icons.arrow_downward_rounded,
+                                  size: 14,
+                                  color: theme.primaryColor,
+                                ),
+                                const SizedBox(width: 4),
+                                Text(
+                                  '$count 条新消息',
+                                  style: TextStyle(
+                                    color: theme.primaryColor,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ],
                             ),
                           ),
                         ),
-                        bubble,
-                      ],
-                    );
-                  },
-                );
-              },
+                      );
+                    },
+                  ),
+                ),
+              ],
             ),
           ),
           ValueListenableBuilder<bool>(
@@ -230,6 +398,7 @@ class _ChatPageState extends State<ChatPage> {
                       : null;
                   return ChatInputBar(
                     controller: _inputController,
+                    focusNode: _inputFocusNode,
                     isSending: isSending,
                     onSend: _handleSendText,
                     onPickImage: widget.onPickImages != null
@@ -264,13 +433,22 @@ class _ChatPageState extends State<ChatPage> {
                     onAtTyped: _isGroupChat ? _openMentionPicker : null,
                     quotingText: quoteLabel,
                     onCancelQuote: widget.controller.clearQuoteMessage,
+                    onTextTooLong: () {
+                      ScaffoldMessenger.of(context)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          const SnackBar(
+                            content: Text('消息内容过长，请分段发送'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                    },
                   );
                 },
               );
             },
           ),
         ],
-      ),
       ),
     );
   }
@@ -282,20 +460,6 @@ class _ChatPageState extends State<ChatPage> {
     if (index == messages.length - 1) return true;
     final prev = messages[index + 1].sendTime ?? 0;
     return (current - prev).abs() > 5 * 60 * 1000;
-  }
-
-  static String _formatMessageTime(int? millis) {
-    if (millis == null || millis <= 0) return '';
-    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
-    final now = DateTime.now();
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final mm = dt.minute.toString().padLeft(2, '0');
-    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
-      return '$hh:$mm';
-    }
-    final month = dt.month.toString().padLeft(2, '0');
-    final day = dt.day.toString().padLeft(2, '0');
-    return '$month/$day $hh:$mm';
   }
 
   bool get _isGroupChat =>
@@ -514,8 +678,15 @@ class _ChatPageState extends State<ChatPage> {
       MessageType.quote => msg.quoteElem?.text,
       _ => null,
     };
-    final canRevoke =
-        isSelf && msg.contentType != MessageType.revokeMessageNotification;
+    final sendTime = msg.sendTime ?? 0;
+    final revokeWindowMs = msg.contentType == MessageType.file
+        ? const Duration(hours: 3).inMilliseconds
+        : const Duration(minutes: 2).inMilliseconds;
+    final withinRevokeWindow = sendTime <= 0 ||
+        (DateTime.now().millisecondsSinceEpoch - sendTime) <= revokeWindowMs;
+    final canRevoke = isSelf &&
+        msg.contentType != MessageType.revokeMessageNotification &&
+        withinRevokeWindow;
 
     showModalBottomSheet<void>(
       context: context,

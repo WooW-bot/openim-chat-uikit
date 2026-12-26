@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../event_bridge.dart';
+import '../utils/message_formatter.dart';
 
 /// Pure [ChangeNotifier] controller for a single chat conversation.
 ///
@@ -33,7 +34,7 @@ class ChatController extends ChangeNotifier {
       _readReceiptSub = eventBridge.c2cReadReceipts.listen(_applyReadReceipts);
       _inputStatusSub = eventBridge.inputStatusChanged.listen((data) {
         if (!_disposed && data.conversationID == conversationID) {
-          peerTyping.value = (data.platformIDs?.isNotEmpty ?? false);
+          _updatePeerTyping(data.platformIDs?.isNotEmpty ?? false);
         }
       });
     }
@@ -45,11 +46,28 @@ class ChatController extends ChangeNotifier {
   final String selfUserID;
   final int pageSize;
 
+  static const Duration _reEditWindow = Duration(minutes: 5);
+
   final List<Message> _messages = [];
+  final Set<String> _readClientMsgIDs = {};
+  final Map<String, ({String text, DateTime expiresAt})> _revokedEditableText =
+      {};
+  final Map<String, Timer> _reEditTimers = {};
   final ValueNotifier<bool> isSending = ValueNotifier<bool>(false);
   final ValueNotifier<int> scrollToBottomTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> incomingMessageTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> unreadWhileAway = ValueNotifier<int>(0);
   final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
   final ValueNotifier<bool> peerTyping = ValueNotifier<bool>(false);
+
+  /// Updated by the scroll view; when `false`, incoming messages are NOT
+  /// auto-marked as read until the user scrolls back near the bottom.
+  bool isNearBottom = true;
+
+  /// Number of newest messages inserted at index 0 while scrolled away from
+  /// the bottom. Used by [ChatPage] to anchor the `CustomScrollView` center
+  /// sliver so incoming messages never shift what the user is reading.
+  int pendingNewOffset = 0;
 
   StreamSubscription<Message>? _newMsgSub;
   StreamSubscription<RevokedInfo>? _revokedSub;
@@ -57,11 +75,18 @@ class ChatController extends ChangeNotifier {
   StreamSubscription<List<ReadReceiptInfo>>? _readReceiptSub;
   StreamSubscription<InputStatusChangedData>? _inputStatusSub;
 
+  Timer? _typingTimeoutTimer;
+  Timer? _typingDebounceTimer;
+  bool _selfTypingSent = false;
+  int _pendingSendCount = 0;
+  String? _lastSavedDraft;
   bool _isLoading = false;
   bool _isLoadingMore = false;
   bool _hasMore = true;
   bool _disposed = false;
   Object? _error;
+
+  bool get _isSingleChat => userID != null && userID!.isNotEmpty;
 
   List<Message> get messages => List.unmodifiable(_messages);
   bool get isLoading => _isLoading;
@@ -70,6 +95,26 @@ class ChatController extends ChangeNotifier {
   Object? get error => _error;
 
   bool isSelf(Message msg) => msg.sendID == selfUserID;
+
+  /// Returns the original text of a message revoked by the current user in
+  /// this session (within 5 minutes) so the UI can show a WeChat-style
+  /// "重新编辑" action.
+  String? revokedTextFor(Message msg) {
+    final id = msg.clientMsgID;
+    if (id == null ||
+        !isSelf(msg) ||
+        msg.contentType != MessageType.revokeMessageNotification) {
+      return null;
+    }
+    final entry = _revokedEditableText[id];
+    if (entry == null) return null;
+    if (DateTime.now().isAfter(entry.expiresAt)) {
+      _revokedEditableText.remove(id);
+      _reEditTimers.remove(id)?.cancel();
+      return null;
+    }
+    return entry.text;
+  }
 
   Future<void> loadInitial() async {
     if (_disposed) return;
@@ -209,14 +254,14 @@ class ChatController extends ChangeNotifier {
     _safeNotify();
     scrollToBottomTick.value++;
 
-    isSending.value = true;
+    _beginSend();
     try {
       for (final draft in drafts) {
         if (_disposed) break;
         await _uploadAndSendDraft(draft, offlinePushInfo: pushInfo);
       }
     } finally {
-      if (!_disposed) isSending.value = false;
+      _endSend();
     }
   }
 
@@ -304,7 +349,7 @@ class ChatController extends ChangeNotifier {
     Future<Message> Function() createDraft, {
     required OfflinePushInfo offlinePushInfo,
   }) async {
-    isSending.value = true;
+    _beginSend();
     try {
       final draft = await createDraft();
       if (_disposed) return;
@@ -319,7 +364,7 @@ class ChatController extends ChangeNotifier {
       debugPrint('ChatController._sendDraft failed: $e\n$stack');
       if (!_disposed) _error = e;
     } finally {
-      if (!_disposed) isSending.value = false;
+      _endSend();
     }
   }
 
@@ -379,7 +424,7 @@ class ChatController extends ChangeNotifier {
   }) async {
     if (_disposed || message.status != MessageStatus.failed) return;
 
-    isSending.value = true;
+    _beginSend();
     message.status = MessageStatus.sending;
     _safeNotify();
 
@@ -391,7 +436,7 @@ class ChatController extends ChangeNotifier {
         offlinePushInfo: offlinePushInfo ??
             OfflinePushInfo(
               title: 'New Message',
-              desc: message.textElem?.content ?? '',
+              desc: MessageFormatter.bubbleText(message),
             ),
       );
       if (_disposed) return;
@@ -404,28 +449,142 @@ class ChatController extends ChangeNotifier {
       message.status = MessageStatus.failed;
       _safeNotify();
     } finally {
-      if (!_disposed) isSending.value = false;
+      _endSend();
     }
   }
 
   /// Appends a newly received message pushed by the SDK listener.
   void onRecvNewMessage(Message message) {
-    if (_disposed) return;
+    if (_disposed || message.contentType == MessageType.typing) return;
+    if (!isSelf(message)) {
+      _updatePeerTyping(false);
+    }
     final id = message.clientMsgID;
     if (id != null && _messages.any((m) => m.clientMsgID == id)) {
       _replaceByClientMsgID(id, message);
+      _safeNotify();
     } else {
       _messages.insert(0, message);
+      if (!isNearBottom) {
+        pendingNewOffset++;
+      }
+      _safeNotify();
+      incomingMessageTick.value++;
+      if (!isSelf(message) && !MessageFormatter.isNotification(message)) {
+        if (isNearBottom) {
+          markConversationRead();
+        } else {
+          unreadWhileAway.value++;
+        }
+      }
     }
-    _safeNotify();
+  }
+
+  /// Collapses the scrolled-up viewport anchor back to the latest message.
+  void resetScrollAnchor({bool notify = true}) {
+    if (pendingNewOffset == 0) return;
+    pendingNewOffset = 0;
+    if (notify) _safeNotify();
+  }
+
+  /// Clears the scrolled-up new message counter and sends a read receipt.
+  void markAllReadAndClearPending() {
+    if (_disposed || unreadWhileAway.value == 0) return;
+    unreadWhileAway.value = 0;
+    markConversationRead();
+  }
+
+  /// Marks this conversation as read on the SDK/server.
+  Future<void> markConversationRead() async {
+    try {
+      await OpenIM.iMManager.conversationManager
+          .markConversationMessageAsRead(conversationID: conversationID);
+    } catch (e) {
+      debugPrint('ChatController.markConversationRead failed: $e');
+    }
+  }
+
+  /// Reports single-chat typing state with a 1s idle timeout.
+  void reportTyping() {
+    if (_disposed || !_isSingleChat) return;
+    if (!_selfTypingSent) {
+      _selfTypingSent = true;
+      _sendTypingState(true);
+    }
+    _typingDebounceTimer?.cancel();
+    _typingDebounceTimer = Timer(const Duration(seconds: 1), () {
+      if (_selfTypingSent) {
+        _selfTypingSent = false;
+        _sendTypingState(false);
+      }
+    });
+  }
+
+  void _sendTypingState(bool focus) {
+    if (!_isSingleChat) return;
+    OpenIM.iMManager.conversationManager
+        .changeInputStates(conversationID: conversationID, focus: focus)
+        .catchError((Object e) {
+      debugPrint('ChatController.changeInputStates failed: $e');
+    });
+  }
+
+  /// Tracks the initial draft text so [saveDraft] skips redundant writes.
+  void seedDraft(String? rawDraft) {
+    _lastSavedDraft = MessageFormatter.parseDraftText(rawDraft).trim();
+  }
+
+  /// Persists the current draft text (empty string clears it).
+  Future<void> saveDraft(String text) async {
+    final trimmed = text.trim();
+    if (_lastSavedDraft != null && _lastSavedDraft == trimmed) return;
+    _lastSavedDraft = trimmed;
+    try {
+      await OpenIM.iMManager.conversationManager.setConversationDraft(
+        conversationID: conversationID,
+        draftText: trimmed,
+      );
+    } catch (e) {
+      debugPrint('ChatController.saveDraft failed: $e');
+    }
+  }
+
+  void _updatePeerTyping(bool typing) {
+    _typingTimeoutTimer?.cancel();
+    if (peerTyping.value != typing) {
+      peerTyping.value = typing;
+    }
+    if (typing) {
+      _typingTimeoutTimer = Timer(const Duration(seconds: 5), () {
+        if (!_disposed && peerTyping.value) {
+          peerTyping.value = false;
+        }
+      });
+    }
+  }
+
+  void _beginSend() {
+    _pendingSendCount++;
+    if (!_disposed && !isSending.value) {
+      isSending.value = true;
+    }
+  }
+
+  void _endSend() {
+    if (_pendingSendCount > 0) _pendingSendCount--;
+    if (!_disposed && _pendingSendCount == 0 && isSending.value) {
+      isSending.value = false;
+    }
   }
 
   bool _belongsToThisConversation(Message msg) {
     if (groupID != null && groupID!.isNotEmpty) {
-      return msg.groupID == groupID;
+      return msg.isGroupChat && msg.groupID == groupID;
     }
     if (userID != null && userID!.isNotEmpty) {
-      return msg.sendID == userID || msg.recvID == userID;
+      return msg.isSingleChat &&
+          (msg.sendID == userID ||
+              (msg.sendID == selfUserID && msg.recvID == userID));
     }
     return false;
   }
@@ -434,8 +593,22 @@ class ChatController extends ChangeNotifier {
     if (_disposed) return;
     var changed = false;
     for (final r in receipts) {
+      if (_isSingleChat &&
+          r.userID != null &&
+          r.userID!.isNotEmpty &&
+          r.userID != userID) {
+        continue;
+      }
+      if (!_isSingleChat &&
+          groupID != null &&
+          r.groupID != null &&
+          r.groupID!.isNotEmpty &&
+          r.groupID != groupID) {
+        continue;
+      }
       final ids = r.msgIDList;
       if (ids == null || ids.isEmpty) continue;
+      _readClientMsgIDs.addAll(ids);
       for (final msg in _messages) {
         if (msg.clientMsgID != null &&
             ids.contains(msg.clientMsgID) &&
@@ -451,15 +624,40 @@ class ChatController extends ChangeNotifier {
   void _markRevoked(String id) {
     final idx = _messages.indexWhere((m) => m.clientMsgID == id);
     if (idx >= 0) {
-      _messages[idx].contentType = MessageType.revokeMessageNotification;
+      final msg = _messages[idx];
+      if (isSelf(msg)) {
+        final originalText = switch (msg.contentType) {
+          MessageType.text => msg.textElem?.content,
+          MessageType.atText => msg.atTextElem?.text,
+          MessageType.quote => msg.quoteElem?.text,
+          _ => null,
+        };
+        if (originalText != null && originalText.isNotEmpty) {
+          _revokedEditableText[id] = (
+            text: originalText,
+            expiresAt: DateTime.now().add(_reEditWindow),
+          );
+          _reEditTimers.remove(id)?.cancel();
+          _reEditTimers[id] = Timer(_reEditWindow, () {
+            _reEditTimers.remove(id);
+            if (_revokedEditableText.remove(id) != null) {
+              _safeNotify();
+            }
+          });
+        }
+      }
+      msg.contentType = MessageType.revokeMessageNotification;
       _safeNotify();
     }
   }
 
   void _removeByClientMsgID(String id) {
-    final before = _messages.length;
-    _messages.removeWhere((m) => m.clientMsgID == id);
-    if (_messages.length != before) {
+    final idx = _messages.indexWhere((m) => m.clientMsgID == id);
+    if (idx >= 0) {
+      _messages.removeAt(idx);
+      if (idx < pendingNewOffset) {
+        pendingNewOffset--;
+      }
       _safeNotify();
     }
   }
@@ -468,6 +666,13 @@ class ChatController extends ChangeNotifier {
     if (id == null) return;
     final idx = _messages.indexWhere((m) => m.clientMsgID == id);
     if (idx >= 0) {
+      final wasRead = _messages[idx].isRead == true ||
+          _readClientMsgIDs.contains(id) ||
+          (replacement.clientMsgID != null &&
+              _readClientMsgIDs.contains(replacement.clientMsgID));
+      if (wasRead && replacement.isRead != true) {
+        replacement.isRead = true;
+      }
       _messages[idx] = replacement;
     }
   }
@@ -479,6 +684,16 @@ class ChatController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _typingTimeoutTimer?.cancel();
+    _typingDebounceTimer?.cancel();
+    for (final timer in _reEditTimers.values) {
+      timer.cancel();
+    }
+    _reEditTimers.clear();
+    if (_selfTypingSent) {
+      _selfTypingSent = false;
+      _sendTypingState(false);
+    }
     _newMsgSub?.cancel();
     _revokedSub?.cancel();
     _deletedSub?.cancel();
@@ -486,6 +701,8 @@ class ChatController extends ChangeNotifier {
     _inputStatusSub?.cancel();
     isSending.dispose();
     scrollToBottomTick.dispose();
+    incomingMessageTick.dispose();
+    unreadWhileAway.dispose();
     quotingMessage.dispose();
     peerTyping.dispose();
     super.dispose();

@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -86,13 +87,25 @@ class _BlacklistPageState extends State<BlacklistPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
-          ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_loading) ...[
+              const CupertinoActivityIndicator(radius: 7),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                widget.title,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.primaryTextColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
         ),
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
@@ -103,7 +116,7 @@ class _BlacklistPageState extends State<BlacklistPage> {
         ),
       ),
       body: _loading && _items.isEmpty
-          ? const Center(child: CircularProgressIndicator())
+          ? const SizedBox.shrink()
           : _items.isEmpty
               ? Center(
                   child: Text(

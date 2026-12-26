@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -132,13 +133,25 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          '${widget.title} (${_members.length})',
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
-          ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_loading) ...[
+              const CupertinoActivityIndicator(radius: 7),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                '${widget.title} (${_members.length})',
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.primaryTextColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           if (widget.canKick)
@@ -186,7 +199,7 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
           ),
           Expanded(
             child: _loading && _members.isEmpty
-                ? const Center(child: CircularProgressIndicator())
+                ? const SizedBox.shrink()
                 : RefreshIndicator(
                     color: theme.primaryColor,
                     onRefresh: _load,

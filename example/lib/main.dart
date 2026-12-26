@@ -3,6 +3,8 @@ import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:flutter_image_compress/flutter_image_compress.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
@@ -52,8 +54,8 @@ class _LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<_LoginPage> {
-  final _apiCtrl = TextEditingController(text: 'http://192.168.1.183:10002');
-  final _wsCtrl = TextEditingController(text: 'ws://192.168.1.183:10001');
+  final _apiCtrl = TextEditingController(text: 'http://192.168.1.7:10002');
+  final _wsCtrl = TextEditingController(text: 'ws://192.168.1.7:10001');
   // Local debug defaults (do not commit real tokens to a public repository).
   final _userIdCtrl = TextEditingController(text: '8214060752');
   final _tokenCtrl = TextEditingController(
@@ -195,8 +197,10 @@ class _HomePage extends StatefulWidget {
 class _HomePageState extends State<_HomePage> {
   late final ConversationController _conversationCtrl;
   late final ContactsController _contactsCtrl;
+  late final UIKitNotificationHandler _notifier;
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
+  final AudioPlayer _ringPlayer = AudioPlayer();
   DateTime? _recordStartedAt;
   String? _recordingPath;
   String? _playingMsgId;
@@ -209,14 +213,31 @@ class _HomePageState extends State<_HomePage> {
       eventBridge: UIKitEventBridge.instance,
     );
     _contactsCtrl = ContactsController(eventBridge: UIKitEventBridge.instance);
+    _notifier = UIKitNotificationHandler(
+      eventBridge: UIKitEventBridge.instance,
+      onNotify: (_) => _playMessageRing(),
+    )..start();
+  }
+
+  Future<void> _playMessageRing() async {
+    try {
+      await _ringPlayer.setAsset('assets/audio/message_ring.wav');
+      await _ringPlayer.seek(Duration.zero);
+      await _ringPlayer.play();
+      await HapticFeedback.mediumImpact();
+    } catch (e) {
+      debugPrint('message ring failed: $e');
+    }
   }
 
   @override
   void dispose() {
+    _notifier.stop();
     _conversationCtrl.dispose();
     _contactsCtrl.dispose();
     _recorder.dispose();
     _player.dispose();
+    _ringPlayer.dispose();
     super.dispose();
   }
 
@@ -277,6 +298,32 @@ class _HomePageState extends State<_HomePage> {
     }
   }
 
+  int _imgCounter = 0;
+
+  /// Bakes EXIF orientation into pixel data and strips EXIF so servers/peers
+  /// that ignore EXIF (or resize without rotating) render upright images.
+  Future<String> _normalizeImage(String path) async {
+    if (path.toLowerCase().endsWith('.gif')) return path;
+    try {
+      final outPath =
+          '${Directory.systemTemp.path}/norm_${DateTime.now().millisecondsSinceEpoch}_${_imgCounter++}.jpg';
+      final result = await FlutterImageCompress.compressAndGetFile(
+        path,
+        outPath,
+        quality: 80,
+        minWidth: 1920,
+        minHeight: 1920,
+        autoCorrectionAngle: true,
+        keepExif: false,
+        format: CompressFormat.jpeg,
+      );
+      return result?.path ?? path;
+    } catch (e) {
+      debugPrint('image normalize failed: $e');
+      return path;
+    }
+  }
+
   Future<void> _openExternalUrl(String? rawUrl) async {
     final trimmed = rawUrl?.trim();
     if (trimmed == null || trimmed.isEmpty) return;
@@ -304,12 +351,15 @@ class _HomePageState extends State<_HomePage> {
             builder: (_) => ChatPage(
               controller: chatCtrl,
               title: title,
+              initialDraft: info.draftText,
               onPickImages: () async {
                 final picked = await ImagePicker().pickMultiImage(
                   maxWidth: 1920,
                   imageQuality: 80,
                 );
-                return picked.map((e) => e.path).toList();
+                return Future.wait(
+                  picked.map((e) => _normalizeImage(e.path)),
+                );
               },
               onTakePhoto: () async {
                 final picked = await ImagePicker().pickImage(
@@ -317,7 +367,8 @@ class _HomePageState extends State<_HomePage> {
                   maxWidth: 1920,
                   imageQuality: 80,
                 );
-                return picked?.path;
+                if (picked == null) return null;
+                return _normalizeImage(picked.path);
               },
               onPickLocation: () => _showMockLocationDialog(context),
               onPickFile: () async {

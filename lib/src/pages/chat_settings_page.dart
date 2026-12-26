@@ -79,7 +79,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         ConversationReq(recvMsgOpt: value ? 2 : 0),
       );
       widget.onChanged?.call();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('ChatSettingsPage._toggleMute failed: $e');
       if (mounted) setState(() => _isMuted = !value);
     } finally {
       if (mounted) setState(() => _busy = false);
@@ -98,7 +99,8 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         ConversationReq(isPinned: value),
       );
       widget.onChanged?.call();
-    } catch (_) {
+    } catch (e) {
+      debugPrint('ChatSettingsPage._togglePin failed: $e');
       if (mounted) setState(() => _isPinned = !value);
     } finally {
       if (mounted) setState(() => _busy = false);

@@ -104,7 +104,10 @@ class MergedMessagesPage extends StatelessWidget {
                                   ),
                                 ),
                                 Text(
-                                  _formatTime(msg.sendTime),
+                                  MessageFormatter.formatTime(
+                                    msg.sendTime,
+                                    showTimeForOlder: true,
+                                  ),
                                   style: TextStyle(
                                     color: theme.hintTextColor,
                                     fontSize: 11,
@@ -155,15 +158,5 @@ class MergedMessagesPage extends StatelessWidget {
               },
             ),
     );
-  }
-
-  static String _formatTime(int? millis) {
-    if (millis == null || millis <= 0) return '';
-    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
-    final mm = dt.month.toString().padLeft(2, '0');
-    final dd = dt.day.toString().padLeft(2, '0');
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    return '$mm/$dd $hh:$min';
   }
 }

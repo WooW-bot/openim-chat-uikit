@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -63,13 +64,25 @@ class _GroupListPageState extends State<GroupListPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
-          ),
+        title: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (_loading) ...[
+              const CupertinoActivityIndicator(radius: 7),
+              const SizedBox(width: 6),
+            ],
+            Flexible(
+              child: Text(
+                widget.title,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(
+                  color: theme.primaryTextColor,
+                  fontSize: 17,
+                  fontWeight: FontWeight.w500,
+                ),
+              ),
+            ),
+          ],
         ),
         actions: [
           if (widget.onCreateGroupTap != null)
@@ -95,7 +108,7 @@ class _GroupListPageState extends State<GroupListPage> {
 
   Widget _buildBody(ChatThemeData theme) {
     if (_loading && _groups.isEmpty) {
-      return const Center(child: CircularProgressIndicator());
+      return const SizedBox.shrink();
     }
     if (_error != null && _groups.isEmpty) {
       return Center(

@@ -70,17 +70,33 @@ class MessageFormatter {
     return text;
   }
 
+  /// Parses a conversation draft string (plain text or demo's `{"text":"..."}` JSON).
+  static String parseDraftText(String? raw) {
+    final value = raw ?? '';
+    if (value.isEmpty) return '';
+    if (value.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(value);
+        if (decoded is Map && decoded['text'] != null) {
+          return decoded['text'].toString();
+        }
+      } catch (_) {}
+    }
+    return value;
+  }
+
   /// Formats a single-line preview string for conversation list rows.
   static String previewText(ConversationInfo info) {
-    final draft = info.draftText?.trim();
-    if (draft != null && draft.isNotEmpty) {
+    final draft = parseDraftText(info.draftText).trim();
+    if (draft.isNotEmpty) {
       return '[草稿] $draft';
     }
     final msg = info.latestMsg;
     if (msg == null) return '';
 
     if (isNotification(msg)) {
-      final tip = formatNotification(msg);
+      final isSelf = msg.sendID != null && msg.sendID == OpenIM.iMManager.userID;
+      final tip = formatNotification(msg, isSelf: isSelf);
       return tip.isEmpty ? '' : '[$tip]';
     }
 
@@ -182,5 +198,56 @@ class MessageFormatter {
     final m = seconds ~/ 60;
     final s = (seconds % 60).toString().padLeft(2, '0');
     return '$m:$s';
+  }
+
+  static const _weekdays = [
+    '星期一',
+    '星期二',
+    '星期三',
+    '星期四',
+    '星期五',
+    '星期六',
+    '星期日',
+  ];
+
+  /// Formats a message timestamp as `HH:mm:ss` for per-bubble labels.
+  static String formatClockTime(int? millis) {
+    if (millis == null || millis <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final ss = dt.second.toString().padLeft(2, '0');
+    return '$hh:$mm:$ss';
+  }
+
+  /// WeChat-style timestamp formatting:
+  /// - Today: `HH:mm`
+  /// - Yesterday: `昨天 HH:mm`
+  /// - Within 7 days: `星期X HH:mm`
+  /// - Same year: `M月d日` (or `M月d日 HH:mm` when [showTimeForOlder] is true)
+  /// - Earlier year: `yyyy年M月d日` (or with `HH:mm`)
+  static String formatTime(int? millis, {bool showTimeForOlder = false}) {
+    if (millis == null || millis <= 0) return '';
+    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
+    final now = DateTime.now();
+    final today = DateTime(now.year, now.month, now.day);
+    final target = DateTime(dt.year, dt.month, dt.day);
+    final diffDays = today.difference(target).inDays;
+
+    final hh = dt.hour.toString().padLeft(2, '0');
+    final mm = dt.minute.toString().padLeft(2, '0');
+    final hm = '$hh:$mm';
+
+    if (diffDays == 0) return hm;
+    if (diffDays == 1) return '昨天 $hm';
+    if (diffDays > 1 && diffDays < 7) {
+      return '${_weekdays[dt.weekday - 1]} $hm';
+    }
+    if (dt.year == now.year) {
+      final date = '${dt.month}月${dt.day}日';
+      return showTimeForOlder ? '$date $hm' : date;
+    }
+    final date = '${dt.year}年${dt.month}月${dt.day}日';
+    return showTimeForOlder ? '$date $hm' : date;
   }
 }

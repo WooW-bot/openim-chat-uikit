@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -81,12 +82,27 @@ class _ConversationListPageState extends State<ConversationListPage> {
         elevation: 0,
         scrolledUnderElevation: 0,
         centerTitle: true,
-        title: Text(
-          widget.title,
-          style: TextStyle(
-            color: theme.primaryTextColor,
-            fontSize: 17,
-            fontWeight: FontWeight.w500,
+        title: ListenableBuilder(
+          listenable: widget.controller,
+          builder: (_, __) => Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              if (widget.controller.isLoading) ...[
+                const CupertinoActivityIndicator(radius: 7),
+                const SizedBox(width: 6),
+              ],
+              Flexible(
+                child: Text(
+                  widget.title,
+                  overflow: TextOverflow.ellipsis,
+                  style: TextStyle(
+                    color: theme.primaryTextColor,
+                    fontSize: 17,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+            ],
           ),
         ),
         bottom: PreferredSize(
@@ -106,7 +122,7 @@ class _ConversationListPageState extends State<ConversationListPage> {
               builder: (context, _) {
                 final all = widget.controller.conversations;
                 if (widget.controller.isLoading && all.isEmpty) {
-                  return const Center(child: CircularProgressIndicator());
+                  return const SizedBox.shrink();
                 }
 
                 final items = _filter(all);
@@ -392,6 +408,29 @@ class _ConversationTile extends StatelessWidget {
         ? info.showName!
         : (info.userID ?? info.groupID ?? info.conversationID);
     final preview = MessageFormatter.previewText(info);
+    final hasDraft = MessageFormatter.parseDraftText(info.draftText).trim().isNotEmpty;
+    String? highlightPrefix;
+    if (hasDraft) {
+      highlightPrefix = '[草稿] ';
+    } else if (info.isGroupChat && info.unreadCount > 0) {
+      final atType = info.groupAtType ?? 0;
+      if (atType == GroupAtType.atMe || atType == GroupAtType.atAllAtMe) {
+        highlightPrefix = '[有人@我] ';
+      } else if (atType == GroupAtType.atAll) {
+        highlightPrefix = '[@所有人] ';
+      } else if (info.latestMsg?.contentType == MessageType.atText) {
+        final atList = info.latestMsg?.atTextElem?.atUserList ?? const [];
+        final selfId = OpenIM.iMManager.userID;
+        if (atList.contains(selfId)) {
+          highlightPrefix = '[有人@我] ';
+        } else if (atList
+            .contains(OpenIM.iMManager.conversationManager.atAllTag)) {
+          highlightPrefix = '[@所有人] ';
+        }
+      }
+    }
+    final displayBody =
+        hasDraft && preview.startsWith('[草稿] ') ? preview.substring(5) : preview;
 
     return Material(
       color: isPinned ? theme.pageBackground : theme.surfaceColor,
@@ -445,7 +484,7 @@ class _ConversationTile extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            _formatTime(info.latestMsgSendTime),
+                            MessageFormatter.formatTime(info.latestMsgSendTime),
                             style: TextStyle(
                               color: theme.hintTextColor,
                               fontSize: 11,
@@ -458,15 +497,38 @@ class _ConversationTile extends StatelessWidget {
                         Row(
                           children: [
                             Expanded(
-                              child: Text(
-                                preview,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.secondaryTextColor,
-                                  fontSize: 13,
-                                ),
-                              ),
+                              child: highlightPrefix != null
+                                  ? Text.rich(
+                                      TextSpan(
+                                        children: [
+                                          TextSpan(
+                                            text: highlightPrefix,
+                                            style: TextStyle(
+                                              color: theme.dangerColor,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                          TextSpan(
+                                            text: displayBody,
+                                            style: TextStyle(
+                                              color: theme.secondaryTextColor,
+                                              fontSize: 13,
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                    )
+                                  : Text(
+                                      preview,
+                                      maxLines: 1,
+                                      overflow: TextOverflow.ellipsis,
+                                      style: TextStyle(
+                                        color: theme.secondaryTextColor,
+                                        fontSize: 13,
+                                      ),
+                                    ),
                             ),
                             if (isMuted)
                               Padding(
@@ -489,19 +551,5 @@ class _ConversationTile extends StatelessWidget {
         ),
       ),
     );
-  }
-
-  static String _formatTime(int? millis) {
-    if (millis == null || millis <= 0) return '';
-    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
-    final now = DateTime.now();
-    if (dt.year == now.year && dt.month == now.month && dt.day == now.day) {
-      final hh = dt.hour.toString().padLeft(2, '0');
-      final mm = dt.minute.toString().padLeft(2, '0');
-      return '$hh:$mm';
-    }
-    final month = dt.month.toString().padLeft(2, '0');
-    final day = dt.day.toString().padLeft(2, '0');
-    return '$month/$day';
   }
 }

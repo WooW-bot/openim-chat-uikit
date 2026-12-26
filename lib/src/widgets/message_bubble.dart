@@ -18,18 +18,22 @@ class MessageBubble extends StatelessWidget {
     required this.isSelf,
     this.showSenderName = false,
     this.showReadStatus = false,
+    this.showMessageTime = false,
     this.onTap,
     this.onLongPress,
     this.onRetry,
+    this.onReEdit,
   });
 
   final Message message;
   final bool isSelf;
   final bool showSenderName;
   final bool showReadStatus;
+  final bool showMessageTime;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
   final VoidCallback? onRetry;
+  final VoidCallback? onReEdit;
 
   @override
   Widget build(BuildContext context) {
@@ -42,17 +46,44 @@ class MessageBubble extends StatelessWidget {
     if (MessageFormatter.isNotification(message)) {
       final tip = MessageFormatter.formatNotification(message, isSelf: isSelf);
       if (tip.isEmpty) return const SizedBox.shrink();
+      final showReEdit = onReEdit != null &&
+          isSelf &&
+          message.contentType == MessageType.revokeMessageNotification;
       return Padding(
         padding: const EdgeInsets.symmetric(vertical: 8, horizontal: 24),
         child: Center(
-          child: Text(
-            tip,
-            textAlign: TextAlign.center,
-            style: TextStyle(
-              color: theme.secondaryTextColor,
-              fontSize: 12,
-            ),
-          ),
+          child: showReEdit
+              ? Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Text(
+                      tip,
+                      style: TextStyle(
+                        color: theme.secondaryTextColor,
+                        fontSize: 12,
+                      ),
+                    ),
+                    const SizedBox(width: 6),
+                    GestureDetector(
+                      onTap: onReEdit,
+                      child: const Text(
+                        '重新编辑',
+                        style: TextStyle(
+                          color: Color(0xFF576B95),
+                          fontSize: 12,
+                        ),
+                      ),
+                    ),
+                  ],
+                )
+              : Text(
+                  tip,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 12,
+                  ),
+                ),
         ),
       );
     }
@@ -77,22 +108,47 @@ class MessageBubble extends StatelessWidget {
     );
 
     final senderName = message.senderNickname?.trim();
-    final bubbleColumn = (showSenderName &&
-            !isSelf &&
-            senderName != null &&
-            senderName.isNotEmpty)
+    final hasSenderName = showSenderName &&
+        !isSelf &&
+        senderName != null &&
+        senderName.isNotEmpty;
+    final clockTime =
+        showMessageTime ? MessageFormatter.formatClockTime(message.sendTime) : '';
+    final hasClockTime = clockTime.isNotEmpty;
+
+    final bubbleColumn = (hasSenderName || hasClockTime)
         ? Column(
-            crossAxisAlignment: CrossAxisAlignment.start,
+            crossAxisAlignment:
+                isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
               Padding(
-                padding: const EdgeInsets.only(left: 10, bottom: 3),
-                child: Text(
-                  senderName,
-                  style: TextStyle(
-                    color: theme.secondaryTextColor,
-                    fontSize: 11,
-                  ),
+                padding: EdgeInsets.only(
+                  left: isSelf ? 0 : 8,
+                  right: isSelf ? 8 : 0,
+                  bottom: 3,
+                ),
+                child: Row(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    if (hasSenderName)
+                      Text(
+                        senderName,
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 11,
+                        ),
+                      ),
+                    if (hasSenderName && hasClockTime) const SizedBox(width: 6),
+                    if (hasClockTime)
+                      Text(
+                        clockTime,
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 10.5,
+                        ),
+                      ),
+                  ],
                 ),
               ),
               content,

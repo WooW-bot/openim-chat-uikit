@@ -1,3 +1,4 @@
+import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -94,19 +95,24 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
               hintStyle: TextStyle(color: theme.hintTextColor, fontSize: 15),
               prefixIcon:
                   Icon(Icons.search, size: 18, color: theme.hintTextColor),
-              suffixIcon: _ctrl.text.isNotEmpty
-                  ? IconButton(
-                      icon: Icon(
-                        Icons.clear_rounded,
-                        size: 18,
-                        color: theme.hintTextColor,
-                      ),
-                      onPressed: () {
-                        _ctrl.clear();
-                        _search();
-                      },
+              suffixIcon: _searching
+                  ? const Padding(
+                      padding: EdgeInsets.all(10),
+                      child: CupertinoActivityIndicator(radius: 7),
                     )
-                  : null,
+                  : _ctrl.text.isNotEmpty
+                      ? IconButton(
+                          icon: Icon(
+                            Icons.clear_rounded,
+                            size: 18,
+                            color: theme.hintTextColor,
+                          ),
+                          onPressed: () {
+                            _ctrl.clear();
+                            _search();
+                          },
+                        )
+                      : null,
               filled: true,
               fillColor: theme.inputFillColor,
               isDense: true,
@@ -131,8 +137,8 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
   }
 
   Widget _buildBody(ChatThemeData theme) {
-    if (_searching) {
-      return const Center(child: CircularProgressIndicator());
+    if (_searching && _results.isEmpty) {
+      return const SizedBox.shrink();
     }
     if (!_searched) {
       return Center(
@@ -203,7 +209,10 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
                               ),
                             ),
                             Text(
-                              _formatTime(msg.sendTime),
+                              MessageFormatter.formatTime(
+                                msg.sendTime,
+                                showTimeForOlder: true,
+                              ),
                               style: TextStyle(
                                 color: theme.hintTextColor,
                                 fontSize: 11,
@@ -231,15 +240,5 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
         );
       },
     );
-  }
-
-  static String _formatTime(int? millis) {
-    if (millis == null || millis <= 0) return '';
-    final dt = DateTime.fromMillisecondsSinceEpoch(millis);
-    final mm = dt.month.toString().padLeft(2, '0');
-    final dd = dt.day.toString().padLeft(2, '0');
-    final hh = dt.hour.toString().padLeft(2, '0');
-    final min = dt.minute.toString().padLeft(2, '0');
-    return '$mm/$dd $hh:$min';
   }
 }

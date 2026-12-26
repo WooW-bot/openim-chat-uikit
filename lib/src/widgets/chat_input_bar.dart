@@ -1,3 +1,5 @@
+import 'dart:convert';
+
 import 'package:flutter/material.dart';
 
 import '../theme/chat_theme.dart';
@@ -13,6 +15,7 @@ class ChatInputBar extends StatefulWidget {
     super.key,
     required this.onSend,
     this.controller,
+    this.focusNode,
     this.onPickImage,
     this.onTakePhoto,
     this.onPickLocation,
@@ -26,10 +29,13 @@ class ChatInputBar extends StatefulWidget {
     this.onCancelQuote,
     this.isSending = false,
     this.hintText = '',
+    this.maxTextBytes = 32 * 1024,
+    this.onTextTooLong,
   });
 
   final ValueChanged<String> onSend;
   final TextEditingController? controller;
+  final FocusNode? focusNode;
   final VoidCallback? onPickImage;
   final VoidCallback? onTakePhoto;
   final VoidCallback? onPickLocation;
@@ -43,6 +49,8 @@ class ChatInputBar extends StatefulWidget {
   final VoidCallback? onCancelQuote;
   final bool isSending;
   final String hintText;
+  final int maxTextBytes;
+  final VoidCallback? onTextTooLong;
 
   @override
   State<ChatInputBar> createState() => _ChatInputBarState();
@@ -62,9 +70,10 @@ class _ChatInputBarState extends State<ChatInputBar> {
     '🔥', '💯', '🚀', '☕', '🌹', '🎂', '☀️', '🌙',
   ];
 
-  late final TextEditingController _controller;
-  late final bool _ownsController;
-  final FocusNode _focusNode = FocusNode();
+  late TextEditingController _controller;
+  late bool _ownsController;
+  late FocusNode _focusNode;
+  late bool _ownsFocusNode;
   bool _hasText = false;
   bool _voiceMode = false;
   bool _recording = false;
@@ -77,10 +86,34 @@ class _ChatInputBarState extends State<ChatInputBar> {
     super.initState();
     _ownsController = widget.controller == null;
     _controller = widget.controller ?? TextEditingController();
+    _ownsFocusNode = widget.focusNode == null;
+    _focusNode = widget.focusNode ?? FocusNode();
     _prevText = _controller.text;
     _hasText = _controller.text.trim().isNotEmpty;
     _controller.addListener(_handleTextChanged);
     _focusNode.addListener(_handleFocusChanged);
+  }
+
+  @override
+  void didUpdateWidget(covariant ChatInputBar oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.controller != widget.controller &&
+        widget.controller != null) {
+      _controller.removeListener(_handleTextChanged);
+      if (_ownsController) _controller.dispose();
+      _ownsController = false;
+      _controller = widget.controller!;
+      _prevText = _controller.text;
+      _hasText = _controller.text.trim().isNotEmpty;
+      _controller.addListener(_handleTextChanged);
+    }
+    if (oldWidget.focusNode != widget.focusNode && widget.focusNode != null) {
+      _focusNode.removeListener(_handleFocusChanged);
+      if (_ownsFocusNode) _focusNode.dispose();
+      _ownsFocusNode = false;
+      _focusNode = widget.focusNode!;
+      _focusNode.addListener(_handleFocusChanged);
+    }
   }
 
   void _handleTextChanged() {
@@ -156,9 +189,12 @@ class _ChatInputBarState extends State<ChatInputBar> {
   }
 
   void _submit() {
-    if (widget.isSending) return;
     final text = _controller.text.trim();
     if (text.isEmpty) return;
+    if (utf8.encode(text).length > widget.maxTextBytes) {
+      widget.onTextTooLong?.call();
+      return;
+    }
     _controller.clear();
     widget.onSend(text);
   }
@@ -168,7 +204,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
     _controller.removeListener(_handleTextChanged);
     _focusNode.removeListener(_handleFocusChanged);
     if (_ownsController) _controller.dispose();
-    _focusNode.dispose();
+    if (_ownsFocusNode) _focusNode.dispose();
     super.dispose();
   }
 
@@ -258,33 +294,42 @@ class _ChatInputBarState extends State<ChatInputBar> {
                     Expanded(
                       child: _voiceMode
                           ? _buildHoldToTalk(theme)
-                          : TextField(
-                              controller: _controller,
-                              focusNode: _focusNode,
-                              minLines: 1,
-                              maxLines: 5,
-                              textInputAction: TextInputAction.send,
-                              onSubmitted: (_) => _submit(),
-                              style: TextStyle(
-                                color: theme.primaryTextColor,
-                                fontSize: 15,
+                          : DecoratedBox(
+                              decoration: BoxDecoration(
+                                color: theme.inputFillColor,
+                                borderRadius: BorderRadius.circular(6),
                               ),
-                              decoration: InputDecoration(
-                                hintText: widget.hintText,
-                                hintStyle: TextStyle(
-                                  color: theme.hintTextColor,
+                              child: TextField(
+                                controller: _controller,
+                                focusNode: _focusNode,
+                                cursorColor: theme.primaryColor,
+                                minLines: 1,
+                                maxLines: 5,
+                                textInputAction: TextInputAction.send,
+                                onEditingComplete: () {
+                                  _submit();
+                                  if (!_focusNode.hasFocus) {
+                                    _focusNode.requestFocus();
+                                  }
+                                },
+                                style: TextStyle(
+                                  color: theme.primaryTextColor,
                                   fontSize: 15,
                                 ),
-                                filled: true,
-                                fillColor: theme.inputFillColor,
-                                isDense: true,
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 12,
-                                  vertical: 9,
-                                ),
-                                border: OutlineInputBorder(
-                                  borderRadius: BorderRadius.circular(6),
-                                  borderSide: BorderSide.none,
+                                decoration: InputDecoration(
+                                  hintText: widget.hintText,
+                                  hintStyle: TextStyle(
+                                    color: theme.hintTextColor,
+                                    fontSize: 15,
+                                  ),
+                                  isDense: true,
+                                  contentPadding: const EdgeInsets.symmetric(
+                                    horizontal: 6,
+                                    vertical: 9,
+                                  ),
+                                  border: InputBorder.none,
+                                  enabledBorder: InputBorder.none,
+                                  focusedBorder: InputBorder.none,
                                 ),
                               ),
                             ),
@@ -325,8 +370,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
                       SizedBox(
                         height: 36,
                         child: ElevatedButton(
-                          onPressed:
-                              (_hasText && !widget.isSending) ? _submit : null,
+                          onPressed: _hasText ? _submit : null,
                           style: ElevatedButton.styleFrom(
                             backgroundColor: theme.primaryColor,
                             foregroundColor: Colors.white,
