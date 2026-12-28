@@ -19,6 +19,7 @@ class ContactsPage extends StatefulWidget {
     this.title = '通讯录',
     this.onTapFriend,
     this.onTapNewFriends,
+    this.onTapGroupRequests,
     this.onTapGroups,
     this.onAddTap,
     this.onSearchTap,
@@ -29,6 +30,7 @@ class ContactsPage extends StatefulWidget {
   final String title;
   final ValueChanged<FriendInfo>? onTapFriend;
   final VoidCallback? onTapNewFriends;
+  final VoidCallback? onTapGroupRequests;
   final VoidCallback? onTapGroups;
   final VoidCallback? onAddTap;
   final VoidCallback? onSearchTap;
@@ -132,7 +134,9 @@ class _ContactsPageState extends State<ContactsPage> {
 
           final rows = <Widget>[
             if (widget.onSearchTap != null) _buildSearchBar(theme),
-            if (widget.onTapNewFriends != null || widget.onTapGroups != null)
+            if (widget.onTapNewFriends != null ||
+                widget.onTapGroupRequests != null ||
+                widget.onTapGroups != null)
               _buildEntries(theme),
           ];
 
@@ -320,7 +324,26 @@ class _ContactsPageState extends State<ContactsPage> {
               onTap: widget.onTapNewFriends!,
             ),
           ),
-        if (widget.onTapNewFriends != null && widget.onTapGroups != null)
+        if (widget.onTapNewFriends != null &&
+            (widget.onTapGroupRequests != null || widget.onTapGroups != null))
+          ColoredBox(
+            color: theme.surfaceColor,
+            child: Divider(
+              height: 0.5,
+              thickness: 0.5,
+              indent: 68,
+              color: theme.dividerColor,
+            ),
+          ),
+        if (widget.onTapGroupRequests != null)
+          _entryRow(
+            theme: theme,
+            color: const Color(0xFF10AEFF),
+            icon: Icons.group_add_rounded,
+            label: '群通知',
+            onTap: widget.onTapGroupRequests!,
+          ),
+        if (widget.onTapGroupRequests != null && widget.onTapGroups != null)
           ColoredBox(
             color: theme.surfaceColor,
             child: Divider(

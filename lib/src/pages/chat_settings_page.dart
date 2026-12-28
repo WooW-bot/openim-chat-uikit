@@ -1,11 +1,13 @@
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
 import '../widgets/wechat_avatar.dart';
 import 'chat_history_search_page.dart';
 import 'group_members_page.dart';
+import 'group_requests_page.dart';
 
 /// WeChat-style conversation settings page (opened from `ChatPage`'s `•••`).
 ///
@@ -34,7 +36,9 @@ class ChatSettingsPage extends StatefulWidget {
 class _ChatSettingsPageState extends State<ChatSettingsPage> {
   late bool _isMuted;
   late bool _isPinned;
+  late bool _isPrivateChat;
   late String _displayName;
+  GroupInfo? _groupInfo;
   bool _busy = false;
   List<GroupMembersInfo> _members = const [];
 
@@ -48,12 +52,24 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     final info = widget.conversation;
     _isMuted = (info.recvMsgOpt ?? 0) != 0;
     _isPinned = info.isPinned ?? false;
+    _isPrivateChat = info.isPrivateChat ?? false;
     _displayName = info.showName?.trim().isNotEmpty == true
         ? info.showName!
         : (info.userID ?? info.groupID ?? info.conversationID);
     if (_isGroup) {
       _loadMembers();
+      _loadGroupInfo();
     }
+  }
+
+  Future<void> _loadGroupInfo() async {
+    try {
+      final list = await OpenIM.iMManager.groupManager.getGroupsInfo(
+        groupIDList: [widget.conversation.groupID!],
+      );
+      if (!mounted || list.isEmpty) return;
+      setState(() => _groupInfo = list.first);
+    } catch (_) {}
   }
 
   Future<void> _loadMembers() async {
@@ -105,6 +121,175 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     } finally {
       if (mounted) setState(() => _busy = false);
     }
+  }
+
+  Future<void> _togglePrivateChat(bool value) async {
+    if (_busy) return;
+    setState(() {
+      _busy = true;
+      _isPrivateChat = value;
+    });
+    try {
+      await OpenIM.iMManager.conversationManager.setConversation(
+        widget.conversation.conversationID,
+        ConversationReq(isPrivateChat: value),
+      );
+      widget.onChanged?.call();
+    } catch (e) {
+      debugPrint('ChatSettingsPage._togglePrivateChat failed: $e');
+      if (mounted) setState(() => _isPrivateChat = !value);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _toggleGroupMute(bool value) async {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty || _busy) return;
+    setState(() => _busy = true);
+    try {
+      await OpenIM.iMManager.groupManager.changeGroupMute(
+        groupID: gid,
+        mute: value,
+      );
+      await _loadGroupInfo();
+      widget.onChanged?.call();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context).showSnackBar(
+        SnackBar(content: Text('操作失败: $e')),
+      );
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  Future<void> _editAnnouncement() async {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty) return;
+    final ctrl = TextEditingController(text: _groupInfo?.notification ?? '');
+    final next = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('群公告'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          maxLines: 4,
+          decoration: const InputDecoration(hintText: '输入群公告'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, ctrl.text.trim()),
+            child: Text(
+              '保存',
+              style: TextStyle(color: ChatThemeData.of(context).primaryColor),
+            ),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next == null) return;
+    await OpenIM.iMManager.groupManager.setGroupInfo(
+      GroupInfo(groupID: gid, notification: next),
+    );
+    await _loadGroupInfo();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _editMyGroupNickname() async {
+    final gid = widget.conversation.groupID;
+    final selfId = OpenIM.iMManager.userID;
+    if (gid == null || gid.isEmpty) return;
+    var current = _members
+            .where((m) => m.userID == selfId)
+            .map((m) => m.nickname ?? '')
+            .firstOrNull ??
+        '';
+    if (current.isEmpty) {
+      try {
+        final selfList = await OpenIM.iMManager.groupManager
+            .getGroupMembersInfo(groupID: gid, userIDList: [selfId]);
+        if (selfList.isNotEmpty) {
+          current = selfList.first.nickname ?? '';
+        }
+      } catch (_) {}
+    }
+    if (!mounted) return;
+    final ctrl = TextEditingController(text: current);
+    final next = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('我在本群的昵称'),
+        content: TextField(
+          controller: ctrl,
+          autofocus: true,
+          decoration: const InputDecoration(hintText: '输入群昵称'),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dialogCtx, ctrl.text.trim()),
+            child: Text(
+              '保存',
+              style: TextStyle(color: ChatThemeData.of(context).primaryColor),
+            ),
+          ),
+        ],
+      ),
+    );
+    ctrl.dispose();
+    if (next == null) return;
+    await OpenIM.iMManager.groupManager.setGroupMemberInfo(
+      groupMembersInfo: SetGroupMemberInfo(
+        groupID: gid,
+        userID: selfId,
+        nickname: next,
+      ),
+    );
+    await _loadMembers();
+    widget.onChanged?.call();
+  }
+
+  Future<void> _pickJoinVerification() async {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty) return;
+    final picked = await showModalBottomSheet<int>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              title: const Text('允许任何人直接加群'),
+              onTap: () => Navigator.pop(sheetCtx, 2),
+            ),
+            ListTile(
+              title: const Text('需要验证（邀请直接进）'),
+              onTap: () => Navigator.pop(sheetCtx, 0),
+            ),
+            ListTile(
+              title: const Text('所有进群均需验证'),
+              onTap: () => Navigator.pop(sheetCtx, 1),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (picked == null) return;
+    await OpenIM.iMManager.groupManager.setGroupInfo(
+      GroupInfo(groupID: gid, needVerification: picked),
+    );
+    await _loadGroupInfo();
+    widget.onChanged?.call();
   }
 
   bool get _canManageMembers {
@@ -396,13 +581,45 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                         ),
                       ),
                       const SizedBox(height: 4),
-                      Text(
-                        idLabel,
-                        maxLines: 1,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 12,
+                      GestureDetector(
+                        onTap: _isGroup && info.groupID?.isNotEmpty == true
+                            ? () {
+                                Clipboard.setData(
+                                  ClipboardData(text: info.groupID!),
+                                );
+                                ScaffoldMessenger.of(context)
+                                  ..hideCurrentSnackBar()
+                                  ..showSnackBar(
+                                    const SnackBar(
+                                      content: Text('已复制群ID'),
+                                      duration: Duration(seconds: 2),
+                                    ),
+                                  );
+                              }
+                            : null,
+                        child: Row(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Flexible(
+                              child: Text(
+                                idLabel,
+                                maxLines: 1,
+                                overflow: TextOverflow.ellipsis,
+                                style: TextStyle(
+                                  color: theme.secondaryTextColor,
+                                  fontSize: 12,
+                                ),
+                              ),
+                            ),
+                            if (_isGroup) ...[
+                              const SizedBox(width: 4),
+                              Icon(
+                                Icons.copy_rounded,
+                                size: 13,
+                                color: theme.secondaryTextColor,
+                              ),
+                            ],
+                          ],
                         ),
                       ),
                     ],
@@ -534,6 +751,99 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                 ),
               ),
             ),
+            ColoredBox(
+              color: theme.surfaceColor,
+              child: Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: theme.dividerColor,
+              ),
+            ),
+            _navRow(
+              theme: theme,
+              label: '群公告',
+              trailing: _groupInfo?.notification?.trim().isNotEmpty == true
+                  ? '已设置'
+                  : '未设置',
+              onTap: _canManageMembers ? _editAnnouncement : null,
+            ),
+            ColoredBox(
+              color: theme.surfaceColor,
+              child: Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: theme.dividerColor,
+              ),
+            ),
+            _navRow(
+              theme: theme,
+              label: '我在本群的昵称',
+              onTap: _editMyGroupNickname,
+            ),
+            if (_canManageMembers) ...[
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 16,
+                  color: theme.dividerColor,
+                ),
+              ),
+              _navRow(
+                theme: theme,
+                label: '入群申请',
+                onTap: () {
+                  Navigator.of(context).push(
+                    MaterialPageRoute(
+                      builder: (_) => GroupRequestsPage(
+                        groupID: info.groupID,
+                        onChanged: () {
+                          _loadMembers();
+                          widget.onChanged?.call();
+                        },
+                      ),
+                    ),
+                  );
+                },
+              ),
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 16,
+                  color: theme.dividerColor,
+                ),
+              ),
+              _switchRow(
+                theme: theme,
+                label: '全员禁言',
+                value: (_groupInfo?.status ?? 0) == 3,
+                onChanged: _toggleGroupMute,
+              ),
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 16,
+                  color: theme.dividerColor,
+                ),
+              ),
+              _navRow(
+                theme: theme,
+                label: '进群验证',
+                trailing: switch (_groupInfo?.needVerification) {
+                  2 => '允许直接进群',
+                  1 => '均需验证',
+                  _ => '申请需验证',
+                },
+                onTap: _pickJoinVerification,
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           Material(
@@ -596,6 +906,23 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
             value: _isPinned,
             onChanged: _togglePin,
           ),
+          if (!_isGroup) ...[
+            ColoredBox(
+              color: theme.surfaceColor,
+              child: Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: theme.dividerColor,
+              ),
+            ),
+            _switchRow(
+              theme: theme,
+              label: '阅后即焚',
+              value: _isPrivateChat,
+              onChanged: _togglePrivateChat,
+            ),
+          ],
           const SizedBox(height: 8),
           Material(
             color: theme.surfaceColor,
@@ -666,6 +993,55 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
             ),
           ),
           child: Icon(icon, color: theme.secondaryTextColor, size: 24),
+        ),
+      ),
+    );
+  }
+
+  Widget _navRow({
+    required ChatThemeData theme,
+    required String label,
+    String? trailing,
+    VoidCallback? onTap,
+  }) {
+    return Material(
+      color: theme.surfaceColor,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 54,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                if (trailing != null)
+                  Text(
+                    trailing,
+                    style: TextStyle(
+                      color: theme.secondaryTextColor,
+                      fontSize: 14,
+                    ),
+                  ),
+                if (onTap != null) ...[
+                  const SizedBox(width: 4),
+                  Icon(
+                    Icons.chevron_right_rounded,
+                    color: theme.hintTextColor,
+                    size: 20,
+                  ),
+                ],
+              ],
+            ),
+          ),
         ),
       ),
     );

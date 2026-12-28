@@ -17,6 +17,7 @@ class UIKitEventBridge {
       StreamController<List<ConversationInfo>>.broadcast();
   final _totalUnreadChanged = StreamController<int>.broadcast();
   final _newMessages = StreamController<Message>.broadcast();
+  final _onlineOnlyMessages = StreamController<Message>.broadcast();
   final _revokedMessages = StreamController<RevokedInfo>.broadcast();
   final _deletedMessages = StreamController<Message>.broadcast();
   final _c2cReadReceipts = StreamController<List<ReadReceiptInfo>>.broadcast();
@@ -38,6 +39,7 @@ class UIKitEventBridge {
       _conversationsChanged.stream;
   Stream<int> get totalUnreadChanged => _totalUnreadChanged.stream;
   Stream<Message> get newMessages => _newMessages.stream;
+  Stream<Message> get onlineOnlyMessages => _onlineOnlyMessages.stream;
   Stream<RevokedInfo> get revokedMessages => _revokedMessages.stream;
   Stream<Message> get deletedMessages => _deletedMessages.stream;
   Stream<List<ReadReceiptInfo>> get c2cReadReceipts =>
@@ -90,6 +92,9 @@ class UIKitEventBridge {
           onRecvOfflineNewMessage: (msg) {
             if (!_newMessages.isClosed) _newMessages.add(msg);
           },
+          onRecvOnlineOnlyMessage: (msg) {
+            if (!_onlineOnlyMessages.isClosed) _onlineOnlyMessages.add(msg);
+          },
           onNewRecvMessageRevoked: (info) {
             if (!_revokedMessages.isClosed) _revokedMessages.add(info);
           },
@@ -135,6 +140,7 @@ class UIKitEventBridge {
       _conversationsChanged.close(),
       _totalUnreadChanged.close(),
       _newMessages.close(),
+      _onlineOnlyMessages.close(),
       _revokedMessages.close(),
       _deletedMessages.close(),
       _c2cReadReceipts.close(),

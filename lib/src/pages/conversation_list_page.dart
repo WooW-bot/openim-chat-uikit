@@ -17,6 +17,13 @@ class ConversationListPage extends StatefulWidget {
     this.title = '消息',
     this.showSearchBar = true,
     this.onTapConversation,
+    this.onSearchTap,
+    this.onCreateGroupTap,
+    this.onAddFriendTap,
+    this.onAddGroupTap,
+    this.onMeetingTap,
+    this.onScanTap,
+    this.statusBannerText,
     this.emptyBuilder,
   });
 
@@ -24,6 +31,16 @@ class ConversationListPage extends StatefulWidget {
   final String title;
   final bool showSearchBar;
   final ValueChanged<ConversationInfo>? onTapConversation;
+  /// When provided, tapping the search bar opens a custom/global search page
+  /// instead of filtering conversations inline.
+  final VoidCallback? onSearchTap;
+  final VoidCallback? onCreateGroupTap;
+  final VoidCallback? onAddFriendTap;
+  final VoidCallback? onAddGroupTap;
+  final VoidCallback? onMeetingTap;
+  final VoidCallback? onScanTap;
+  /// Optional top connection status banner (e.g. "正在连接…" / "当前网络不可用").
+  final String? statusBannerText;
   final WidgetBuilder? emptyBuilder;
 
   @override
@@ -105,6 +122,137 @@ class _ConversationListPageState extends State<ConversationListPage> {
             ],
           ),
         ),
+        actions: [
+          if (widget.onCreateGroupTap != null ||
+              widget.onAddFriendTap != null ||
+              widget.onAddGroupTap != null ||
+              widget.onMeetingTap != null ||
+              widget.onScanTap != null)
+            PopupMenuButton<String>(
+              color: const Color(0xFF4C4C4C),
+              elevation: 4,
+              shape: RoundedRectangleBorder(
+                borderRadius: BorderRadius.circular(6),
+              ),
+              offset: const Offset(-6, 46),
+              icon: Icon(
+                Icons.add_circle_outline_rounded,
+                color: theme.primaryTextColor,
+                size: 24,
+              ),
+              onSelected: (value) {
+                switch (value) {
+                  case 'group':
+                    widget.onCreateGroupTap?.call();
+                    break;
+                  case 'friend':
+                    widget.onAddFriendTap?.call();
+                    break;
+                  case 'join_group':
+                    widget.onAddGroupTap?.call();
+                    break;
+                  case 'meeting':
+                    widget.onMeetingTap?.call();
+                    break;
+                  case 'scan':
+                    widget.onScanTap?.call();
+                    break;
+                }
+              },
+              itemBuilder: (_) => [
+                if (widget.onAddFriendTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'friend',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.person_add_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '添加好友',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onAddGroupTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'join_group',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.group_add_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '添加群聊',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onCreateGroupTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'group',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.chat_bubble_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '创建群聊',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onMeetingTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'meeting',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.video_call_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '视频会议',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onScanTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'scan',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.qr_code_scanner_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '扫一扫',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+              ],
+            ),
+        ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
           child: ColoredBox(
@@ -116,6 +264,29 @@ class _ConversationListPageState extends State<ConversationListPage> {
       body: Column(
         children: [
           if (widget.showSearchBar) _buildSearchBar(theme),
+          if (widget.statusBannerText != null &&
+              widget.statusBannerText!.isNotEmpty)
+            Container(
+              width: double.infinity,
+              color: theme.dangerColor.withValues(alpha: 0.12),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+              child: Row(
+                children: [
+                  Icon(
+                    Icons.error_outline_rounded,
+                    size: 16,
+                    color: theme.dangerColor,
+                  ),
+                  const SizedBox(width: 8),
+                  Expanded(
+                    child: Text(
+                      widget.statusBannerText!,
+                      style: TextStyle(color: theme.dangerColor, fontSize: 13),
+                    ),
+                  ),
+                ],
+              ),
+            ),
           Expanded(
             child: ListenableBuilder(
               listenable: widget.controller,
@@ -207,6 +378,36 @@ class _ConversationListPageState extends State<ConversationListPage> {
   }
 
   Widget _buildSearchBar(ChatThemeData theme) {
+    if (widget.onSearchTap != null) {
+      return ColoredBox(
+        color: theme.pageBackground,
+        child: Padding(
+          padding: const EdgeInsets.fromLTRB(12, 8, 12, 8),
+          child: GestureDetector(
+            onTap: widget.onSearchTap,
+            child: Container(
+              height: 36,
+              decoration: BoxDecoration(
+                color: theme.inputFillColor,
+                borderRadius: BorderRadius.circular(6),
+              ),
+              child: Row(
+                mainAxisAlignment: MainAxisAlignment.center,
+                children: [
+                  Icon(Icons.search, size: 18, color: theme.hintTextColor),
+                  const SizedBox(width: 6),
+                  Text(
+                    '搜索',
+                    style: TextStyle(color: theme.hintTextColor, fontSize: 15),
+                  ),
+                ],
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+
     return ColoredBox(
       color: theme.pageBackground,
       child: Padding(

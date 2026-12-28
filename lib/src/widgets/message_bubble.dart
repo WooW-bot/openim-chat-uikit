@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/gestures.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -23,6 +24,9 @@ class MessageBubble extends StatelessWidget {
     this.onLongPress,
     this.onRetry,
     this.onReEdit,
+    this.onTapAvatar,
+    this.onTapLink,
+    this.customMessageBuilder,
   });
 
   final Message message;
@@ -34,6 +38,10 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onLongPress;
   final VoidCallback? onRetry;
   final VoidCallback? onReEdit;
+  final VoidCallback? onTapAvatar;
+  final ValueChanged<String>? onTapLink;
+  final Widget? Function(BuildContext context, Message message, bool isSelf)?
+      customMessageBuilder;
 
   @override
   Widget build(BuildContext context) {
@@ -92,11 +100,14 @@ class MessageBubble extends StatelessWidget {
     if (contentWidget == null) return const SizedBox.shrink();
 
     final maxBubbleWidth = MediaQuery.sizeOf(context).width * 0.7;
-    final avatar = WeChatAvatar(
+    final avatarWidget = WeChatAvatar(
       url: message.senderFaceUrl,
       name: message.senderNickname,
       size: 40,
     );
+    final avatar = onTapAvatar != null
+        ? GestureDetector(onTap: onTapAvatar, child: avatarWidget)
+        : avatarWidget;
 
     final content = GestureDetector(
       onTap: onTap,
@@ -203,11 +214,182 @@ class MessageBubble extends StatelessWidget {
         return _buildMergerCard(theme);
       case MessageType.quote:
         return _buildQuote(theme);
+      case MessageType.customFace:
+        return _buildFace(context, theme);
+      case MessageType.advancedText:
+        final advText = MessageFormatter.bubbleText(message);
+        if (advText.trim().isEmpty) return null;
+        return _textBox(theme, advText);
+      case MessageType.custom:
+      case MessageType.customMsgNotTriggerConversation:
+        final built = customMessageBuilder?.call(context, message, isSelf);
+        if (built != null) return built;
+        final call = MessageFormatter.parseCallMessage(message);
+        if (call != null) {
+          return _buildCallBubble(theme, call);
+        }
+        final meeting = MessageFormatter.parseMeetingMessage(message);
+        if (meeting != null) {
+          return _buildMeetingCard(theme, meeting);
+        }
+        final customText = MessageFormatter.bubbleText(message);
+        if (customText.trim().isEmpty) return null;
+        return _textBox(theme, customText);
       default:
         final text = MessageFormatter.bubbleText(message);
         if (text.trim().isEmpty) return null;
         return _textBox(theme, text);
     }
+  }
+
+  Widget _buildFace(BuildContext context, ChatThemeData theme) {
+    final url = MessageFormatter.parseFaceUrl(message.faceElem);
+    if (url != null) {
+      final dpr = MediaQuery.devicePixelRatioOf(context);
+      return _mediaMargin(
+        ClipRRect(
+          borderRadius: BorderRadius.circular(theme.bubbleRadius),
+          child: ExtendedImage.network(
+            url,
+            width: 120,
+            height: 120,
+            fit: BoxFit.contain,
+            cache: true,
+            cacheRawData: true,
+            cacheWidth: (120 * dpr).round(),
+            gaplessPlayback: true,
+            loadStateChanged: (state) {
+              if (state.extendedImageLoadState == LoadState.failed) {
+                return _textBox(theme, '[表情]');
+              }
+              return null;
+            },
+          ),
+        ),
+      );
+    }
+    return _textBox(theme, '[表情]');
+  }
+
+  Widget _buildMeetingCard(
+    ChatThemeData theme,
+    ({
+      String meetingID,
+      String title,
+      String creatorUserID,
+      String? groupID,
+      int startTime,
+      String status,
+    }) meeting,
+  ) {
+    final timeLabel = meeting.startTime > 0
+        ? MessageFormatter.formatTime(
+            meeting.startTime,
+            showTimeForOlder: true,
+          )
+        : '进行中';
+    return _cardShell(
+      theme,
+      width: 232,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF10AEFF).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(
+                    Icons.video_call_rounded,
+                    color: Color(0xFF10AEFF),
+                    size: 24,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        meeting.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.primaryTextColor,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        timeLabel,
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              '会议 · 点击加入',
+              style: TextStyle(color: theme.primaryColor, fontSize: 11.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildCallBubble(
+    ChatThemeData theme,
+    ({String state, String type, int duration}) call,
+  ) {
+    final isVideo = call.type == 'video';
+    final label = MessageFormatter.formatCallPreview(call, isSelf: isSelf);
+    final fg = isSelf ? theme.selfTextColor : theme.peerTextColor;
+    return Container(
+      padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 10),
+      decoration: BoxDecoration(
+        color: isSelf ? theme.selfBubbleColor : theme.peerBubbleColor,
+        borderRadius: BorderRadius.circular(6),
+      ),
+      child: Row(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          if (!isSelf) ...[
+            Icon(
+              isVideo ? Icons.videocam_outlined : Icons.phone_outlined,
+              size: 18,
+              color: fg,
+            ),
+            const SizedBox(width: 6),
+          ],
+          Text(label, style: TextStyle(color: fg, fontSize: 15)),
+          if (isSelf) ...[
+            const SizedBox(width: 6),
+            Icon(
+              isVideo ? Icons.videocam_outlined : Icons.phone_outlined,
+              size: 18,
+              color: fg,
+            ),
+          ],
+        ],
+      ),
+    );
   }
 
   Widget? _buildQuote(ChatThemeData theme) {
@@ -763,17 +945,47 @@ class MessageBubble extends StatelessWidget {
     );
   }
 
+  static final RegExp _urlRegex = RegExp(
+    r'https?://[^\s<>]+',
+    caseSensitive: false,
+  );
+
   Widget _textBox(ChatThemeData theme, String text) {
+    final baseStyle = TextStyle(
+      color: isSelf ? theme.selfTextColor : theme.peerTextColor,
+      fontSize: 15,
+      height: 1.35,
+    );
+    if (onTapLink == null || !_urlRegex.hasMatch(text)) {
+      return _tailedBubble(theme, Text(text, style: baseStyle));
+    }
+
+    final spans = <InlineSpan>[];
+    var cursor = 0;
+    for (final match in _urlRegex.allMatches(text)) {
+      if (match.start > cursor) {
+        spans.add(TextSpan(text: text.substring(cursor, match.start)));
+      }
+      final url = match.group(0)!;
+      spans.add(
+        TextSpan(
+          text: url,
+          style: baseStyle.copyWith(
+            color: const Color(0xFF576B95),
+            decoration: TextDecoration.underline,
+            decorationColor: const Color(0xFF576B95),
+          ),
+          recognizer: TapGestureRecognizer()..onTap = () => onTapLink!(url),
+        ),
+      );
+      cursor = match.end;
+    }
+    if (cursor < text.length) {
+      spans.add(TextSpan(text: text.substring(cursor)));
+    }
     return _tailedBubble(
       theme,
-      Text(
-        text,
-        style: TextStyle(
-          color: isSelf ? theme.selfTextColor : theme.peerTextColor,
-          fontSize: 15,
-          height: 1.35,
-        ),
-      ),
+      Text.rich(TextSpan(style: baseStyle, children: spans)),
     );
   }
 

@@ -1,6 +1,7 @@
 import 'dart:convert';
 import 'dart:io';
 
+import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -9,6 +10,7 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
+import 'package:openim_chat_uikit_live/openim_chat_uikit_live.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -54,8 +56,12 @@ class _LoginPage extends StatefulWidget {
 }
 
 class _LoginPageState extends State<_LoginPage> {
+  final _chatApiCtrl = TextEditingController(text: 'http://192.168.1.7:10008');
   final _apiCtrl = TextEditingController(text: 'http://192.168.1.7:10002');
   final _wsCtrl = TextEditingController(text: 'ws://192.168.1.7:10001');
+  final _areaCodeCtrl = TextEditingController(text: '+86');
+  final _phoneCtrl = TextEditingController();
+  final _passwordCtrl = TextEditingController();
   // Local debug defaults (do not commit real tokens to a public repository).
   final _userIdCtrl = TextEditingController(text: '8214060752');
   final _tokenCtrl = TextEditingController(
@@ -64,6 +70,7 @@ class _LoginPageState extends State<_LoginPage> {
   );
   final _dataDirCtrl = TextEditingController(text: Directory.systemTemp.path);
 
+  bool _usePasswordLogin = true;
   bool _loading = false;
   String? _error;
 
@@ -76,17 +83,52 @@ class _LoginPageState extends State<_LoginPage> {
     return IMPlatform.web;
   }
 
+  Future<({String userID, String imToken, String chatToken})> _chatLogin({
+    required String chatApiAddr,
+    required String areaCode,
+    required String phoneNumber,
+    required String password,
+    required int platformID,
+  }) async {
+    final client = HttpClient();
+    try {
+      final uri = Uri.parse('$chatApiAddr/account/login');
+      final req = await client.postUrl(uri);
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      final passwordMd5 = md5.convert(utf8.encode(password)).toString();
+      req.write(jsonEncode({
+        'areaCode': areaCode,
+        'phoneNumber': phoneNumber,
+        'password': passwordMd5,
+        'platform': platformID,
+      }));
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      if (decoded['errCode'] != 0) {
+        throw StateError(
+          '${decoded['errCode']} ${decoded['errMsg']} ${decoded['errDlt'] ?? ''}'
+              .trim(),
+        );
+      }
+      final data = Map<String, dynamic>.from(decoded['data'] as Map);
+      return (
+        userID: (data['userID'] ?? '').toString(),
+        imToken: (data['imToken'] ?? '').toString(),
+        chatToken: (data['chatToken'] ?? '').toString(),
+      );
+    } finally {
+      client.close();
+    }
+  }
+
   Future<void> _login() async {
+    final chatApiAddr = _chatApiCtrl.text.trim();
     final apiAddr = _apiCtrl.text.trim();
     final wsAddr = _wsCtrl.text.trim();
-    final userID = _userIdCtrl.text.trim();
-    final token = _tokenCtrl.text.trim();
     final dataDir = _dataDirCtrl.text.trim();
-
-    if (userID.isEmpty || token.isEmpty) {
-      setState(() => _error = '请填写 User ID 和 Token');
-      return;
-    }
+    final platformID = _resolvePlatformID();
 
     setState(() {
       _loading = true;
@@ -94,19 +136,65 @@ class _LoginPageState extends State<_LoginPage> {
     });
 
     try {
+      String userID;
+      String imToken;
+      String chatToken = '';
+
+      if (_usePasswordLogin) {
+        final areaCode = _areaCodeCtrl.text.trim();
+        final phone = _phoneCtrl.text.trim();
+        final password = _passwordCtrl.text;
+        if (chatApiAddr.isEmpty || phone.isEmpty || password.isEmpty) {
+          setState(() {
+            _error = '请填写 Chat API、手机号和密码';
+            _loading = false;
+          });
+          return;
+        }
+        final cert = await _chatLogin(
+          chatApiAddr: chatApiAddr,
+          areaCode: areaCode,
+          phoneNumber: phone,
+          password: password,
+          platformID: platformID,
+        );
+        userID = cert.userID;
+        imToken = cert.imToken;
+        chatToken = cert.chatToken;
+      } else {
+        userID = _userIdCtrl.text.trim();
+        imToken = _tokenCtrl.text.trim();
+        if (userID.isEmpty || imToken.isEmpty) {
+          setState(() {
+            _error = '请填写 User ID 和 Token';
+            _loading = false;
+          });
+          return;
+        }
+      }
+
       await OpenIM.iMManager.initSDK(
-        platformID: _resolvePlatformID(),
+        platformID: platformID,
         apiAddr: apiAddr,
         wsAddr: wsAddr,
         dataDir: dataDir,
         listener: OnConnectListener(),
       );
       await UIKitEventBridge.instance.install();
-      await OpenIM.iMManager.login(userID: userID, token: token);
+      await OpenIM.iMManager.login(
+        userID: userID,
+        token: imToken,
+        checkLoginStatus: false,
+      );
 
       if (!mounted) return;
       Navigator.of(context).pushReplacement(
-        MaterialPageRoute(builder: (_) => const _HomePage()),
+        MaterialPageRoute(
+          builder: (_) => _HomePage(
+            chatApiUrl: chatApiAddr,
+            chatToken: chatToken,
+          ),
+        ),
       );
     } catch (e) {
       if (!mounted) return;
@@ -118,8 +206,12 @@ class _LoginPageState extends State<_LoginPage> {
 
   @override
   void dispose() {
+    _chatApiCtrl.dispose();
     _apiCtrl.dispose();
     _wsCtrl.dispose();
+    _areaCodeCtrl.dispose();
+    _phoneCtrl.dispose();
+    _passwordCtrl.dispose();
     _userIdCtrl.dispose();
     _tokenCtrl.dispose();
     _dataDirCtrl.dispose();
@@ -136,11 +228,36 @@ class _LoginPageState extends State<_LoginPage> {
       body: ListView(
         padding: const EdgeInsets.all(16),
         children: [
+          SegmentedButton<bool>(
+            segments: const [
+              ButtonSegment(value: true, label: Text('手机号密码')),
+              ButtonSegment(value: false, label: Text('IM Token')),
+            ],
+            selected: {_usePasswordLogin},
+            onSelectionChanged: (s) =>
+                setState(() => _usePasswordLogin = s.first),
+          ),
+          const SizedBox(height: 16),
+          _field('Chat API', _chatApiCtrl),
           _field('API Addr', _apiCtrl),
           _field('WS Addr', _wsCtrl),
           _field('Data Dir', _dataDirCtrl),
-          _field('User ID', _userIdCtrl),
-          _field('Token', _tokenCtrl, maxLines: 2),
+          if (_usePasswordLogin) ...[
+            Row(
+              children: [
+                SizedBox(
+                  width: 84,
+                  child: _field('区号', _areaCodeCtrl),
+                ),
+                const SizedBox(width: 8),
+                Expanded(child: _field('手机号', _phoneCtrl)),
+              ],
+            ),
+            _field('密码', _passwordCtrl, obscureText: true),
+          ] else ...[
+            _field('User ID', _userIdCtrl),
+            _field('Token', _tokenCtrl, maxLines: 2),
+          ],
           if (_error != null) ...[
             const SizedBox(height: 8),
             Text(_error!, style: TextStyle(color: theme.dangerColor)),
@@ -171,12 +288,18 @@ class _LoginPageState extends State<_LoginPage> {
     );
   }
 
-  Widget _field(String label, TextEditingController ctrl, {int maxLines = 1}) {
+  Widget _field(
+    String label,
+    TextEditingController ctrl, {
+    int maxLines = 1,
+    bool obscureText = false,
+  }) {
     return Padding(
       padding: const EdgeInsets.only(bottom: 12),
       child: TextField(
         controller: ctrl,
-        maxLines: maxLines,
+        maxLines: obscureText ? 1 : maxLines,
+        obscureText: obscureText,
         decoration: InputDecoration(
           labelText: label,
           filled: true,
@@ -188,7 +311,13 @@ class _LoginPageState extends State<_LoginPage> {
 }
 
 class _HomePage extends StatefulWidget {
-  const _HomePage();
+  const _HomePage({
+    required this.chatApiUrl,
+    required this.chatToken,
+  });
+
+  final String chatApiUrl;
+  final String chatToken;
 
   @override
   State<_HomePage> createState() => _HomePageState();
@@ -198,6 +327,7 @@ class _HomePageState extends State<_HomePage> {
   late final ConversationController _conversationCtrl;
   late final ContactsController _contactsCtrl;
   late final UIKitNotificationHandler _notifier;
+  late final CallController _callCtrl;
   final AudioRecorder _recorder = AudioRecorder();
   final AudioPlayer _player = AudioPlayer();
   final AudioPlayer _ringPlayer = AudioPlayer();
@@ -217,6 +347,89 @@ class _HomePageState extends State<_HomePage> {
       eventBridge: UIKitEventBridge.instance,
       onNotify: (_) => _playMessageRing(),
     )..start();
+    _callCtrl = CallController(
+      eventBridge: UIKitEventBridge.instance,
+      fetchCertificate: _fetchRtcCertificate,
+      onIncomingCall: (ctrl) {
+        if (!mounted) return;
+        Navigator.of(context).push(
+          MaterialPageRoute(
+            fullscreenDialog: true,
+            builder: (_) => CallPage(controller: ctrl),
+          ),
+        );
+      },
+      onResolvePeerInfo: (userID) async {
+        final match = _contactsCtrl.friends
+            .where((f) => (f.userID ?? f.friendUserID) == userID)
+            .firstOrNull;
+        final name = match?.remark?.trim().isNotEmpty == true
+            ? match!.remark!
+            : (match?.nickname?.trim().isNotEmpty == true
+                ? match!.nickname!
+                : userID);
+        return (name: name, avatar: match?.faceURL);
+      },
+      onError: (err) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context).showSnackBar(
+          SnackBar(content: Text('通话失败: $err')),
+        );
+      },
+    )..startListening();
+  }
+
+  Future<CallCertificate> _fetchRtcCertificate(
+    String roomID,
+    String userID,
+  ) async {
+    final client = HttpClient();
+    try {
+      final uri = Uri.parse('${widget.chatApiUrl}/user/rtc/get_token');
+      final req = await client.postUrl(uri);
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      if (widget.chatToken.isNotEmpty) {
+        req.headers.set('token', widget.chatToken);
+      }
+      req.write(jsonEncode({'room': roomID, 'identity': userID}));
+      final resp = await req.close();
+      final body = await resp.transform(utf8.decoder).join();
+      final decoded = jsonDecode(body) as Map<String, dynamic>;
+      if (decoded['errCode'] != 0) {
+        throw StateError(
+          '${decoded['errCode']} ${decoded['errMsg']} ${decoded['errDlt'] ?? ''}'
+              .trim(),
+        );
+      }
+      final data = Map<String, dynamic>.from(decoded['data'] as Map);
+      return CallCertificate.fromJson(data, roomID: roomID);
+    } finally {
+      client.close();
+    }
+  }
+
+  void _startSingleCall({
+    required ConversationInfo info,
+    required CallType type,
+  }) {
+    final peerID = info.userID;
+    if (peerID == null || peerID.isEmpty) return;
+    final peerName = info.showName?.trim().isNotEmpty == true
+        ? info.showName!
+        : peerID;
+    Navigator.of(context).push(
+      MaterialPageRoute(
+        fullscreenDialog: true,
+        builder: (_) => CallPage(controller: _callCtrl),
+      ),
+    );
+    _callCtrl.startCall(
+      peerUserID: peerID,
+      type: type,
+      peerName: peerName,
+      peerAvatar: info.faceURL,
+    );
   }
 
   Future<void> _playMessageRing() async {
@@ -233,6 +446,7 @@ class _HomePageState extends State<_HomePage> {
   @override
   void dispose() {
     _notifier.stop();
+    _callCtrl.dispose();
     _conversationCtrl.dispose();
     _contactsCtrl.dispose();
     _recorder.dispose();
@@ -378,6 +592,13 @@ class _HomePageState extends State<_HomePage> {
                 if (path == null || path.isEmpty) return null;
                 return (path: path, name: file!.name);
               },
+              onVoiceCallTap: info.isSingleChat && info.userID != null
+                  ? () => _startSingleCall(info: info, type: CallType.audio)
+                  : null,
+              onVideoCallTap: info.isSingleChat && info.userID != null
+                  ? () => _startSingleCall(info: info, type: CallType.video)
+                  : null,
+              onTapMeeting: _openMeetingFromMessage,
               onTapCard: (card) {
                 final uid = card.userID ?? '';
                 if (uid.isEmpty) return;
@@ -390,6 +611,19 @@ class _HomePageState extends State<_HomePage> {
                   ),
                 );
               },
+              onTapAvatar: (msg) {
+                final uid = msg.sendID ?? '';
+                if (uid.isEmpty || uid == OpenIM.iMManager.userID) return;
+                _openUserProfile(
+                  FriendInfo(
+                    userID: uid,
+                    friendUserID: uid,
+                    nickname: msg.senderNickname,
+                    faceURL: msg.senderFaceUrl,
+                  ),
+                );
+              },
+              onTapLink: _openExternalUrl,
               onRecordStart: _startRecording,
               onRecordStop: _stopRecording,
               onTapVoice: _toggleVoicePlay,
@@ -418,6 +652,273 @@ class _HomePageState extends State<_HomePage> {
           ),
         )
         .then((_) => chatCtrl.dispose());
+  }
+
+  Future<({MeetingInfo meeting, CallCertificate cert})> _callMeetingApi({
+    required String path,
+    required Map<String, dynamic> body,
+  }) async {
+    final base = widget.chatApiUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || widget.chatToken.isEmpty) {
+      throw StateError('请使用手机号密码登录以获取 chatToken 后再发起/加入会议');
+    }
+    final client = HttpClient();
+    try {
+      final req = await client.postUrl(Uri.parse('$base$path'));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write(jsonEncode(body));
+      final resp = await req.close();
+      final text = await resp.transform(utf8.decoder).join();
+      final json = jsonDecode(text) as Map<String, dynamic>;
+      if (json['errCode'] != 0) {
+        throw StateError('${json['errMsg'] ?? json['errDlt'] ?? 'meeting api error'}');
+      }
+      final data = Map<String, dynamic>.from(json['data'] as Map);
+      final meeting = MeetingInfo.fromDataMap(
+        Map<String, dynamic>.from(data['meeting'] as Map),
+      );
+      final cert = CallCertificate.fromJson(data, roomID: meeting.meetingID);
+      return (meeting: meeting, cert: cert);
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<void> _endMeetingOnServer(String meetingID) async {
+    try {
+      final base = widget.chatApiUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      if (base.isEmpty || widget.chatToken.isEmpty) return;
+      final client = HttpClient();
+      try {
+        final req = await client.postUrl(Uri.parse('$base/meeting/end'));
+        req.headers.contentType = ContentType.json;
+        req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+        req.headers.set('token', widget.chatToken);
+        req.write(jsonEncode({'meetingID': meetingID}));
+        await req.close();
+      } finally {
+        client.close();
+      }
+    } catch (_) {}
+  }
+
+  void _openMeetingSheet() {
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: const Icon(Icons.video_call_rounded),
+              title: const Text('发起会议'),
+              subtitle: const Text('生成 9 位会议号，任何人可凭号加入'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _promptStartMeeting();
+              },
+            ),
+            ListTile(
+              leading: const Icon(Icons.meeting_room_outlined),
+              title: const Text('加入会议'),
+              subtitle: const Text('输入会议号直接加入'),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                _promptJoinMeeting();
+              },
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Future<void> _promptStartMeeting() async {
+    final nav = Navigator.of(context);
+    final selfName = OpenIM.iMManager.userInfo.nickname?.trim();
+    final defaultTitle =
+        '${selfName?.isNotEmpty == true ? selfName! : '我'}的视频会议';
+    final result = await showDialog<({String first, String second})>(
+      context: context,
+      builder: (_) => _TwoFieldDialog(
+        title: '发起会议',
+        firstHint: '输入会议主题',
+        firstInitial: defaultTitle,
+        secondHint: '入会密码（可选）',
+        confirmLabel: '进入会议',
+      ),
+    );
+    if (result == null || result.first.isEmpty || !mounted) return;
+
+    try {
+      final res = await _callMeetingApi(
+        path: '/meeting/create',
+        body: {'title': result.first, 'password': result.second},
+      );
+      if (!mounted) return;
+      _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('发起会议失败: $e')));
+    }
+  }
+
+  Future<void> _promptJoinMeeting() async {
+    final nav = Navigator.of(context);
+    final result = await showDialog<({String first, String second})>(
+      context: context,
+      builder: (_) => const _TwoFieldDialog(
+        title: '加入会议',
+        firstHint: '输入 9 位会议号',
+        firstKeyboardType: TextInputType.number,
+        secondHint: '入会密码（如有）',
+        confirmLabel: '加入',
+      ),
+    );
+    final meetingID = result?.first.replaceAll(' ', '').trim() ?? '';
+    final password = result?.second.trim() ?? '';
+    if (meetingID.isEmpty || !mounted) return;
+
+    try {
+      final res = await _callMeetingApi(
+        path: '/meeting/join',
+        body: {'meetingID': meetingID, 'password': password},
+      );
+      if (!mounted) return;
+      _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('加入会议失败: $e')));
+    }
+  }
+
+  void _openMeetingFromMessage(Message msg) {
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map || decoded['customType'] != MeetingInfo.customType) {
+        return;
+      }
+      final data = decoded['data'];
+      if (data is! Map) return;
+      final meeting = MeetingInfo.fromDataMap(Map<String, dynamic>.from(data));
+      if (meeting.meetingID.isEmpty) return;
+      _openMeetingRoom(Navigator.of(context), meeting);
+    } catch (e) {
+      debugPrint('openMeetingFromMessage failed: $e');
+    }
+  }
+
+  Future<void> _shareMeetingToChat(MeetingController meetingCtrl) async {
+    final conversations = await OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: 0, count: 50);
+    if (!mounted) return;
+    final target = await showModalBottomSheet<ConversationInfo>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: conversations.length,
+          itemBuilder: (_, i) {
+            final c = conversations[i];
+            final name = c.showName?.trim().isNotEmpty == true
+                ? c.showName!
+                : c.conversationID;
+            return ListTile(
+              leading: WeChatAvatar(
+                url: c.faceURL,
+                name: name,
+                size: 36,
+                radius: 5,
+                isGroup: c.isGroupChat,
+              ),
+              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(sheetCtx, c),
+            );
+          },
+        ),
+      ),
+    );
+    if (target == null) return;
+    try {
+      final meeting = meetingCtrl.meeting;
+      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
+        data: jsonEncode(meeting.toCustomPayload()),
+        extension: '',
+        description: '[会议] ${meeting.title}',
+      );
+      await OpenIM.iMManager.messageManager.sendMessage(
+        message: draft,
+        offlinePushInfo: OfflinePushInfo(
+          title: '会议邀请',
+          desc: meeting.title,
+        ),
+        userID: target.isSingleChat ? target.userID : null,
+        groupID: target.isGroupChat ? target.groupID : null,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已发送会议邀请'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('发送失败: $e')));
+    }
+  }
+
+  void _openMeetingRoom(
+    NavigatorState nav,
+    MeetingInfo meeting, {
+    CallCertificate? initialCert,
+  }) {
+    final ctrl = MeetingController(
+      meeting: meeting,
+      fetchCertificate: (roomID, userID) async {
+        if (initialCert != null && initialCert.roomID == roomID) {
+          return initialCert;
+        }
+        final res = await _callMeetingApi(
+          path: '/meeting/join',
+          body: {'meetingID': roomID},
+        );
+        return res.cert;
+      },
+      onError: (e) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('加入会议失败: $e')));
+      },
+    );
+    nav
+        .push(
+          MaterialPageRoute(
+            builder: (_) => MeetingRoomPage(
+              controller: ctrl,
+              onShareMeeting: _shareMeetingToChat,
+            ),
+          ),
+        )
+        .then((_) {
+      if (meeting.creatorUserID == OpenIM.iMManager.userID) {
+        _endMeetingOnServer(meeting.meetingID);
+      }
+      ctrl.dispose();
+    });
   }
 
   Future<void> _openFriendChat(FriendInfo friend) async {
@@ -497,6 +998,31 @@ class _HomePageState extends State<_HomePage> {
     );
   }
 
+  Future<void> _openJoinGroupDialog() async {
+    final nav = Navigator.of(context);
+    final result = await showDialog<({String first, String second})>(
+      context: context,
+      builder: (_) => const _TwoFieldDialog(
+        title: '添加群聊',
+        firstHint: '输入群ID',
+        confirmLabel: '查找',
+      ),
+    );
+    final groupID = result?.first ?? '';
+    if (groupID.isEmpty || !mounted) return;
+    nav.push(
+      MaterialPageRoute(
+        builder: (profileCtx) => GroupProfilePage(
+          groupID: groupID,
+          onEnterChat: (group) {
+            Navigator.of(profileCtx).pop();
+            _openGroupChat(group);
+          },
+        ),
+      ),
+    );
+  }
+
   Future<void> _openGroupChat(GroupInfo group) async {
     final info = await OpenIM.iMManager.conversationManager.getOneConversation(
       sourceID: group.groupID,
@@ -525,6 +1051,66 @@ class _HomePageState extends State<_HomePage> {
           ConversationListPage(
             controller: _conversationCtrl,
             onTapConversation: _openChat,
+            onCreateGroupTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (createCtx) => CreateGroupPage(
+                    friends: _contactsCtrl.friends,
+                    onCreated: (group) {
+                      Navigator.of(createCtx).pop();
+                      _openGroupChat(group);
+                    },
+                  ),
+                ),
+              );
+            },
+            onAddFriendTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(builder: (_) => const AddFriendPage()),
+              );
+            },
+            onAddGroupTap: _openJoinGroupDialog,
+            onMeetingTap: _openMeetingSheet,
+            onScanTap: () {
+              ScaffoldMessenger.of(context)
+                ..hideCurrentSnackBar()
+                ..showSnackBar(
+                  const SnackBar(
+                    content: Text('请由宿主接入扫码插件'),
+                    duration: Duration(seconds: 2),
+                  ),
+                );
+            },
+            onSearchTap: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (searchCtx) => GlobalSearchPage(
+                    onTapFriend: (friend) {
+                      Navigator.of(searchCtx).pop();
+                      _openFriendChat(friend);
+                    },
+                    onTapGroup: (group) {
+                      Navigator.of(searchCtx).pop();
+                      _openGroupChat(group);
+                    },
+                    onTapMessage: (cid, _) async {
+                      final list = _conversationCtrl.conversations
+                          .where((c) => c.conversationID == cid);
+                      final info = list.isNotEmpty
+                          ? list.first
+                          : await OpenIM.iMManager.conversationManager
+                              .getOneConversation(
+                              sourceID: cid,
+                              sessionType: ConversationType.single,
+                            );
+                      if (!searchCtx.mounted) return;
+                      Navigator.of(searchCtx).pop();
+                      _openChat(info);
+                    },
+                  ),
+                ),
+              );
+            },
           ),
           ContactsPage(
             controller: _contactsCtrl,
@@ -544,7 +1130,43 @@ class _HomePageState extends State<_HomePage> {
             },
             onAddTap: () {
               Navigator.of(context).push(
-                MaterialPageRoute(builder: (_) => const AddFriendPage()),
+                MaterialPageRoute(
+                  builder: (methodCtx) => AddContactsMethodPage(
+                    onAddFriendTap: () {
+                      Navigator.of(methodCtx).push(
+                        MaterialPageRoute(
+                          builder: (_) => const AddFriendPage(),
+                        ),
+                      );
+                    },
+                    onCreateGroupTap: () {
+                      Navigator.of(methodCtx).push(
+                        MaterialPageRoute(
+                          builder: (createCtx) => CreateGroupPage(
+                            friends: _contactsCtrl.friends,
+                            onCreated: (group) {
+                              Navigator.of(createCtx).pop();
+                              Navigator.of(methodCtx).pop();
+                              _openGroupChat(group);
+                            },
+                          ),
+                        ),
+                      );
+                    },
+                    onAddGroupTap: _openJoinGroupDialog,
+                    onMeetingTap: _openMeetingSheet,
+                    onScanTap: () {
+                      ScaffoldMessenger.of(methodCtx)
+                        ..hideCurrentSnackBar()
+                        ..showSnackBar(
+                          const SnackBar(
+                            content: Text('请由宿主接入扫码插件'),
+                            duration: Duration(seconds: 2),
+                          ),
+                        );
+                    },
+                  ),
+                ),
               );
             },
             onTapNewFriends: () {
@@ -555,6 +1177,15 @@ class _HomePageState extends State<_HomePage> {
                       _contactsCtrl.load();
                       _contactsCtrl.friendApplicationCount.value = 0;
                     },
+                  ),
+                ),
+              );
+            },
+            onTapGroupRequests: () {
+              Navigator.of(context).push(
+                MaterialPageRoute(
+                  builder: (_) => GroupRequestsPage(
+                    onChanged: _conversationCtrl.load,
                   ),
                 ),
               );
@@ -611,6 +1242,16 @@ class _HomePageState extends State<_HomePage> {
                       onChanged: _contactsCtrl.load,
                     ),
                   ),
+                );
+              },
+              onTapAbout: () {
+                showAboutDialog(
+                  context: context,
+                  applicationName: 'OpenIM Chat UIKit',
+                  applicationVersion: '0.1.0',
+                  children: const [
+                    Text('基于 Flutter + OpenIM Rust SDK 的微信风格 UIKit 示例。'),
+                  ],
                 );
               },
               onLogout: _logout,
@@ -680,6 +1321,78 @@ class _HomePageState extends State<_HomePage> {
           ],
         ),
       ),
+    );
+  }
+}
+
+class _TwoFieldDialog extends StatefulWidget {
+  const _TwoFieldDialog({
+    required this.title,
+    required this.firstHint,
+    this.firstInitial = '',
+    this.firstKeyboardType,
+    this.secondHint,
+    required this.confirmLabel,
+  });
+
+  final String title;
+  final String firstHint;
+  final String firstInitial;
+  final TextInputType? firstKeyboardType;
+  final String? secondHint;
+  final String confirmLabel;
+
+  @override
+  State<_TwoFieldDialog> createState() => _TwoFieldDialogState();
+}
+
+class _TwoFieldDialogState extends State<_TwoFieldDialog> {
+  late final TextEditingController _firstCtrl =
+      TextEditingController(text: widget.firstInitial);
+  late final TextEditingController _secondCtrl = TextEditingController();
+
+  @override
+  void dispose() {
+    _firstCtrl.dispose();
+    _secondCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return AlertDialog(
+      title: Text(widget.title),
+      content: Column(
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          TextField(
+            controller: _firstCtrl,
+            autofocus: true,
+            keyboardType: widget.firstKeyboardType,
+            decoration: InputDecoration(hintText: widget.firstHint),
+          ),
+          if (widget.secondHint != null) ...[
+            const SizedBox(height: 8),
+            TextField(
+              controller: _secondCtrl,
+              decoration: InputDecoration(hintText: widget.secondHint),
+            ),
+          ],
+        ],
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: const Text('取消'),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, (
+            first: _firstCtrl.text.trim(),
+            second: _secondCtrl.text.trim(),
+          )),
+          child: Text(widget.confirmLabel),
+        ),
+      ],
     );
   }
 }

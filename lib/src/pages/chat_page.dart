@@ -23,8 +23,15 @@ class ChatPage extends StatefulWidget {
     this.onPickImage,
     this.onPickImages,
     this.onTakePhoto,
+    this.onPickVideo,
     this.onPickLocation,
     this.onPickFile,
+    this.onPickCard,
+    this.showCardAction = true,
+    this.onVoiceCallTap,
+    this.onVideoCallTap,
+    this.onMeetingTap,
+    this.onTapMeeting,
     this.onVoiceTap,
     this.onRecordStart,
     this.onRecordStop,
@@ -35,7 +42,10 @@ class ChatPage extends StatefulWidget {
     this.onTapLocation,
     this.onTapCard,
     this.onTapVoice,
+    this.onTapAvatar,
+    this.onTapLink,
     this.onMessageLongPress,
+    this.customMessageBuilder,
   });
 
   final ChatController controller;
@@ -45,9 +55,25 @@ class ChatPage extends StatefulWidget {
   final Future<String?> Function()? onPickImage;
   final Future<List<String>> Function()? onPickImages;
   final Future<String?> Function()? onTakePhoto;
+  final Future<
+          ({
+            String videoPath,
+            String videoType,
+            int duration,
+            String snapshotPath,
+          })?> Function()? onPickVideo;
   final Future<({double latitude, double longitude, String description})?>
       Function()? onPickLocation;
   final Future<({String path, String name})?> Function()? onPickFile;
+  final Future<({String userID, String nickname, String? faceURL})?>
+      Function()? onPickCard;
+  /// Shows the built-in friend card picker in the `+` panel when [onPickCard]
+  /// is not overridden.
+  final bool showCardAction;
+  final VoidCallback? onVoiceCallTap;
+  final VoidCallback? onVideoCallTap;
+  final VoidCallback? onMeetingTap;
+  final ValueChanged<Message>? onTapMeeting;
   final VoidCallback? onVoiceTap;
   final Future<void> Function()? onRecordStart;
   final Future<({String path, int duration})?> Function(bool cancelled)?
@@ -59,7 +85,11 @@ class ChatPage extends StatefulWidget {
   final ValueChanged<Message>? onTapLocation;
   final ValueChanged<CardElem>? onTapCard;
   final ValueChanged<Message>? onTapVoice;
+  final ValueChanged<Message>? onTapAvatar;
+  final ValueChanged<String>? onTapLink;
   final ValueChanged<Message>? onMessageLongPress;
+  final Widget? Function(BuildContext context, Message message, bool isSelf)?
+      customMessageBuilder;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -71,7 +101,10 @@ class _ChatPageState extends State<ChatPage> {
   final TextEditingController _inputController = TextEditingController();
   final FocusNode _inputFocusNode = FocusNode();
   final List<AtUserInfo> _pendingMentions = [];
+  final Set<String> _selectedMsgIds = {};
+  bool _selectMode = false;
   bool _mentionSheetOpen = false;
+  bool _peerBlacklisted = false;
 
   @override
   void initState() {
@@ -90,6 +123,20 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.incomingMessageTick
         .addListener(_scrollToBottomIfNearEnd);
     widget.controller.loadInitial();
+    _checkBlacklistIfNeeded();
+  }
+
+  Future<void> _checkBlacklistIfNeeded() async {
+    final uid = widget.controller.userID;
+    if (uid == null || uid.isEmpty) return;
+    try {
+      final list = await OpenIM.iMManager.friendshipManager.getBlacklist();
+      if (!mounted) return;
+      final blocked = list.any((b) => b.userID == uid);
+      if (blocked != _peerBlacklisted) {
+        setState(() => _peerBlacklisted = blocked);
+      }
+    } catch (_) {}
   }
 
   void _onInputChanged() {
@@ -178,13 +225,15 @@ class _ChatPageState extends State<ChatPage> {
             builder: (_, typing, __) => Row(
               mainAxisSize: MainAxisSize.min,
               children: [
-                if (widget.controller.isLoading) ...[
+                if (widget.controller.isLoading && !_selectMode) ...[
                   const CupertinoActivityIndicator(radius: 7),
                   const SizedBox(width: 6),
                 ],
                 Flexible(
                   child: Text(
-                    typing ? '对方正在输入...' : widget.title,
+                    _selectMode
+                        ? '已选 ${_selectedMsgIds.length} 条'
+                        : (typing ? '对方正在输入...' : widget.title),
                     overflow: TextOverflow.ellipsis,
                     style: TextStyle(
                       color: theme.primaryTextColor,
@@ -197,15 +246,45 @@ class _ChatPageState extends State<ChatPage> {
             ),
           ),
         ),
-        actions: [
-          IconButton(
-            onPressed: widget.onMoreTap,
-            icon: Icon(
-              Icons.more_horiz_rounded,
-              color: theme.primaryTextColor,
-            ),
-          ),
-        ],
+        actions: _selectMode
+            ? [
+                TextButton(
+                  onPressed: _exitSelectMode,
+                  child: Text(
+                    '取消',
+                    style: TextStyle(color: theme.primaryTextColor),
+                  ),
+                ),
+              ]
+            : [
+                if (widget.onVideoCallTap != null ||
+                    widget.onVoiceCallTap != null)
+                  IconButton(
+                    tooltip: '音视频通话',
+                    onPressed: () {
+                      if (widget.onVideoCallTap != null &&
+                          widget.onVoiceCallTap != null) {
+                        _showCallActionSheet(context, theme);
+                      } else if (widget.onVideoCallTap != null) {
+                        widget.onVideoCallTap?.call();
+                      } else {
+                        widget.onVoiceCallTap?.call();
+                      }
+                    },
+                    icon: Icon(
+                      Icons.phone_outlined,
+                      color: theme.primaryTextColor,
+                      size: 22,
+                    ),
+                  ),
+                IconButton(
+                  onPressed: widget.onMoreTap,
+                  icon: Icon(
+                    Icons.more_horiz_rounded,
+                    color: theme.primaryTextColor,
+                  ),
+                ),
+              ],
         bottom: PreferredSize(
           preferredSize: const Size.fromHeight(0.5),
           child: ColoredBox(
@@ -216,6 +295,17 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Column(
         children: [
+          if (_peerBlacklisted)
+            Container(
+              width: double.infinity,
+              color: theme.dangerColor.withValues(alpha: 0.1),
+              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+              child: Text(
+                '对方已在你的黑名单中，可能无法接收消息',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.dangerColor, fontSize: 12),
+              ),
+            ),
           Expanded(
             child: Stack(
               children: [
@@ -237,18 +327,30 @@ class _ChatPageState extends State<ChatPage> {
                   final isSelf = widget.controller.isSelf(msg);
                   final showTime = _shouldShowTime(messages, msgIndex);
                   final reEditText = widget.controller.revokedTextFor(msg);
+                  final msgId = msg.clientMsgID;
+                  final isSelectable = _selectMode &&
+                      msgId != null &&
+                      msgId.isNotEmpty &&
+                      !MessageFormatter.isNotification(msg);
+                  final isSelected =
+                      isSelectable && _selectedMsgIds.contains(msgId);
                   final bubble = MessageBubble(
-                    key: msg.clientMsgID != null
-                        ? ValueKey(msg.clientMsgID)
-                        : null,
+                    key: msgId != null ? ValueKey(msgId) : null,
                     message: msg,
                     isSelf: isSelf,
                     showSenderName: isGroup && !isSelf,
                     showReadStatus: !isGroup && isSelf,
                     showMessageTime: widget.showMessageTime,
-                    onTap: () => _handleMessageTap(context, msg),
+                    customMessageBuilder: widget.customMessageBuilder,
+                    onTapAvatar: widget.onTapAvatar != null
+                        ? () => widget.onTapAvatar!(msg)
+                        : null,
+                    onTapLink: widget.onTapLink,
+                    onTap: _selectMode
+                        ? (isSelectable ? () => _toggleSelected(msgId) : null)
+                        : () => _handleMessageTap(context, msg),
                     onRetry: () => widget.controller.retrySend(msg),
-                    onReEdit: reEditText != null
+                    onReEdit: (!_selectMode && reEditText != null)
                         ? () {
                             _inputController.value = TextEditingValue(
                               text: reEditText,
@@ -259,16 +361,44 @@ class _ChatPageState extends State<ChatPage> {
                             _inputFocusNode.requestFocus();
                           }
                         : null,
-                    onLongPress: () {
-                      if (widget.onMessageLongPress != null) {
-                        widget.onMessageLongPress!(msg);
-                      } else {
-                        _showDefaultActions(context, msg, isSelf);
-                      }
-                    },
+                    onLongPress: _selectMode
+                        ? null
+                        : () {
+                            if (widget.onMessageLongPress != null) {
+                              widget.onMessageLongPress!(msg);
+                            } else {
+                              _showDefaultActions(context, msg, isSelf);
+                            }
+                          },
                   );
 
-                  if (!showTime) return bubble;
+                  final row = isSelectable
+                      ? GestureDetector(
+                          behavior: HitTestBehavior.opaque,
+                          onTap: () => _toggleSelected(msgId),
+                          child: Row(
+                            children: [
+                              Padding(
+                                padding: const EdgeInsets.only(left: 12),
+                                child: Icon(
+                                  isSelected
+                                      ? Icons.check_circle_rounded
+                                      : Icons.radio_button_unchecked_rounded,
+                                  color: isSelected
+                                      ? theme.primaryColor
+                                      : theme.secondaryTextColor,
+                                  size: 22,
+                                ),
+                              ),
+                              Expanded(
+                                child: IgnorePointer(child: bubble),
+                              ),
+                            ],
+                          ),
+                        )
+                      : bubble;
+
+                  if (!showTime) return row;
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -285,7 +415,7 @@ class _ChatPageState extends State<ChatPage> {
                           ),
                         ),
                       ),
-                      bubble,
+                      row,
                     ],
                   );
                 }
@@ -387,67 +517,80 @@ class _ChatPageState extends State<ChatPage> {
               ],
             ),
           ),
-          ValueListenableBuilder<bool>(
-            valueListenable: widget.controller.isSending,
-            builder: (context, isSending, _) {
-              return ValueListenableBuilder<Message?>(
-                valueListenable: widget.controller.quotingMessage,
-                builder: (context, quoting, _) {
-                  final quoteLabel = quoting != null
-                      ? '${quoting.senderNickname?.trim().isNotEmpty == true ? '${quoting.senderNickname}：' : ''}${MessageFormatter.bubbleText(quoting)}'
-                      : null;
-                  return ChatInputBar(
-                    controller: _inputController,
-                    focusNode: _inputFocusNode,
-                    isSending: isSending,
-                    onSend: _handleSendText,
-                    onPickImage: widget.onPickImages != null
-                        ? _pickAndSendImages
-                        : (widget.onPickImage != null
-                            ? () => _pickAndSendImage(widget.onPickImage!)
-                            : null),
-                    onTakePhoto: widget.onTakePhoto != null
-                        ? () => _pickAndSendImage(widget.onTakePhoto!)
-                        : null,
-                    onPickLocation: widget.onPickLocation != null
-                        ? _pickAndSendLocation
-                        : null,
-                    onPickFile:
-                        widget.onPickFile != null ? _pickAndSendFile : null,
-                    onVoiceTap: widget.onVoiceTap,
-                    onRecordStart: widget.onRecordStart != null
-                        ? () => widget.onRecordStart!()
-                        : null,
-                    onRecordStop: widget.onRecordStop != null
-                        ? (cancelled) async {
-                            final res = await widget.onRecordStop!(cancelled);
-                            if (!cancelled && res != null) {
-                              await widget.controller.sendVoice(
-                                soundPath: res.path,
-                                duration: res.duration,
-                              );
+          if (_selectMode)
+            _buildSelectActionBar(theme)
+          else
+            ValueListenableBuilder<bool>(
+              valueListenable: widget.controller.isSending,
+              builder: (context, isSending, _) {
+                return ValueListenableBuilder<Message?>(
+                  valueListenable: widget.controller.quotingMessage,
+                  builder: (context, quoting, _) {
+                    final quoteLabel = quoting != null
+                        ? '${quoting.senderNickname?.trim().isNotEmpty == true ? '${quoting.senderNickname}：' : ''}${MessageFormatter.bubbleText(quoting)}'
+                        : null;
+                    return ChatInputBar(
+                      controller: _inputController,
+                      focusNode: _inputFocusNode,
+                      isSending: isSending,
+                      onSend: _handleSendText,
+                      onPickImage: widget.onPickImages != null
+                          ? _pickAndSendImages
+                          : (widget.onPickImage != null
+                              ? () => _pickAndSendImage(widget.onPickImage!)
+                              : null),
+                      onTakePhoto: widget.onTakePhoto != null
+                          ? () => _pickAndSendImage(widget.onTakePhoto!)
+                          : null,
+                      onPickVideo: widget.onPickVideo != null
+                          ? _pickAndSendVideo
+                          : null,
+                      onPickLocation: widget.onPickLocation != null
+                          ? _pickAndSendLocation
+                          : null,
+                      onPickFile:
+                          widget.onPickFile != null ? _pickAndSendFile : null,
+                      onPickCard: (widget.onPickCard != null ||
+                              widget.showCardAction)
+                          ? _pickAndSendCard
+                          : null,
+                      onVoiceCallTap: widget.onVoiceCallTap,
+                      onVideoCallTap: widget.onVideoCallTap,
+                      onMeetingTap: widget.onMeetingTap,
+                      onVoiceTap: widget.onVoiceTap,
+                      onRecordStart: widget.onRecordStart != null
+                          ? () => widget.onRecordStart!()
+                          : null,
+                      onRecordStop: widget.onRecordStop != null
+                          ? (cancelled) async {
+                              final res = await widget.onRecordStop!(cancelled);
+                              if (!cancelled && res != null) {
+                                await widget.controller.sendVoice(
+                                  soundPath: res.path,
+                                  duration: res.duration,
+                                );
+                              }
                             }
-                          }
-                        : null,
-                    onEmojiTap: widget.onEmojiTap,
-                    onAtTyped: _isGroupChat ? _openMentionPicker : null,
-                    quotingText: quoteLabel,
-                    onCancelQuote: widget.controller.clearQuoteMessage,
-                    onTextTooLong: () {
-                      ScaffoldMessenger.of(context)
-                        ..hideCurrentSnackBar()
-                        ..showSnackBar(
-                          const SnackBar(
-                            content: Text('消息内容过长，请分段发送'),
-                            duration: Duration(seconds: 2),
-                          ),
-                        );
-                    },
-                  );
-                },
-              );
-            },
-          ),
+                          : null,
+                      onEmojiTap: widget.onEmojiTap,
+                      onAtTyped: _isGroupChat ? _openMentionPicker : null,
+                      quotingText: quoteLabel,
+                      onCancelQuote: widget.controller.clearQuoteMessage,
+                      onTextTooLong: () {
+                        ScaffoldMessenger.of(context)
+                          ..hideCurrentSnackBar()
+                          ..showSnackBar(
+                            const SnackBar(
+                              content: Text('消息内容过长，请分段发送'),
+                              duration: Duration(seconds: 2),
+                            ),
+                          );
+                      },
+                    );
+                  },
+                );
+              },
+            ),
         ],
       ),
     );
@@ -621,6 +764,281 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _pickAndSendVideo() async {
+    final video = await widget.onPickVideo!();
+    if (video != null &&
+        video.videoPath.isNotEmpty &&
+        video.snapshotPath.isNotEmpty) {
+      await widget.controller.sendVideo(
+        videoPath: video.videoPath,
+        videoType: video.videoType,
+        duration: video.duration,
+        snapshotPath: video.snapshotPath,
+      );
+    }
+  }
+
+  Future<void> _pickAndSendCard() async {
+    if (widget.onPickCard != null) {
+      final card = await widget.onPickCard!();
+      if (card != null && card.userID.isNotEmpty) {
+        await widget.controller.sendCard(
+          userID: card.userID,
+          nickname: card.nickname,
+          faceURL: card.faceURL,
+        );
+      }
+      return;
+    }
+
+    final friends = await OpenIM.iMManager.friendshipManager.getFriendList();
+    if (!mounted) return;
+    final picked = await showModalBottomSheet<FriendInfo>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: friends.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.all(24),
+                child: Text('暂无好友可发送名片', textAlign: TextAlign.center),
+              )
+            : ListView.builder(
+                shrinkWrap: true,
+                itemCount: friends.length,
+                itemBuilder: (_, i) {
+                  final f = friends[i];
+                  final name = f.remark?.trim().isNotEmpty == true
+                      ? f.remark!
+                      : (f.nickname?.trim().isNotEmpty == true
+                          ? f.nickname!
+                          : (f.userID ?? ''));
+                  return ListTile(
+                    leading: WeChatAvatar(
+                      url: f.faceURL,
+                      name: name,
+                      size: 36,
+                      radius: 5,
+                    ),
+                    title: Text(name),
+                    onTap: () => Navigator.pop(sheetCtx, f),
+                  );
+                },
+              ),
+      ),
+    );
+    if (picked != null && picked.userID?.isNotEmpty == true) {
+      final name = picked.nickname?.trim().isNotEmpty == true
+          ? picked.nickname!
+          : (picked.remark?.trim().isNotEmpty == true
+              ? picked.remark!
+              : picked.userID!);
+      await widget.controller.sendCard(
+        userID: picked.userID!,
+        nickname: name,
+        faceURL: picked.faceURL,
+      );
+    }
+  }
+
+  void _enterSelectMode(Message initial) {
+    final id = initial.clientMsgID;
+    setState(() {
+      _selectMode = true;
+      _selectedMsgIds.clear();
+      if (id != null && id.isNotEmpty) _selectedMsgIds.add(id);
+    });
+  }
+
+  void _exitSelectMode() {
+    setState(() {
+      _selectMode = false;
+      _selectedMsgIds.clear();
+    });
+  }
+
+  void _toggleSelected(String id) {
+    setState(() {
+      if (!_selectedMsgIds.add(id)) {
+        _selectedMsgIds.remove(id);
+      }
+    });
+  }
+
+  Widget _buildSelectActionBar(ChatThemeData theme) {
+    final hasSelection = _selectedMsgIds.isNotEmpty;
+    return ColoredBox(
+      color: theme.inputBarBackground,
+      child: Container(
+        decoration: BoxDecoration(
+          border: Border(
+            top: BorderSide(color: theme.dividerColor, width: 0.5),
+          ),
+        ),
+        child: SafeArea(
+          top: false,
+          child: SizedBox(
+            height: 52,
+            child: Row(
+              mainAxisAlignment: MainAxisAlignment.spaceEvenly,
+              children: [
+                TextButton.icon(
+                  onPressed: hasSelection ? _mergeForwardSelected : null,
+                  icon: const Icon(Icons.forward_to_inbox_outlined, size: 20),
+                  label: const Text('合并转发'),
+                ),
+                TextButton.icon(
+                  onPressed: hasSelection ? _deleteSelected : null,
+                  icon: Icon(
+                    Icons.delete_outline,
+                    size: 20,
+                    color: hasSelection ? theme.dangerColor : null,
+                  ),
+                  label: Text(
+                    '删除',
+                    style: TextStyle(
+                      color: hasSelection ? theme.dangerColor : null,
+                    ),
+                  ),
+                ),
+              ],
+            ),
+          ),
+        ),
+      ),
+    );
+  }
+
+  Future<void> _mergeForwardSelected() async {
+    final selected = widget.controller.messages
+        .where((m) =>
+            m.clientMsgID != null && _selectedMsgIds.contains(m.clientMsgID))
+        .toList();
+    if (selected.isEmpty) return;
+
+    final conversations = await OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: 0, count: 50);
+    if (!mounted) return;
+    final target = await showModalBottomSheet<ConversationInfo>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: conversations.length,
+          itemBuilder: (_, i) {
+            final c = conversations[i];
+            final name = c.showName?.trim().isNotEmpty == true
+                ? c.showName!
+                : c.conversationID;
+            return ListTile(
+              leading: WeChatAvatar(
+                url: c.faceURL,
+                name: name,
+                size: 36,
+                radius: 5,
+              ),
+              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(sheetCtx, c),
+            );
+          },
+        ),
+      ),
+    );
+    if (target == null) return;
+
+    final title = _isGroupChat
+        ? '群聊的聊天记录'
+        : '${widget.title}的聊天记录';
+    try {
+      await widget.controller.sendMerger(
+        messageList: selected,
+        title: title,
+        targetUserID: target.userID?.isNotEmpty == true ? target.userID : null,
+        targetGroupID:
+            target.groupID?.isNotEmpty == true ? target.groupID : null,
+      );
+      if (!mounted) return;
+      _exitSelectMode();
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已发送合并转发'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('发送失败: $e')));
+    }
+  }
+
+  Future<void> _forwardSingleMessage(Message msg) async {
+    final conversations = await OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: 0, count: 50);
+    if (!mounted) return;
+    final target = await showModalBottomSheet<ConversationInfo>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: ListView.builder(
+          shrinkWrap: true,
+          itemCount: conversations.length,
+          itemBuilder: (_, i) {
+            final c = conversations[i];
+            final name = c.showName?.trim().isNotEmpty == true
+                ? c.showName!
+                : c.conversationID;
+            return ListTile(
+              leading: WeChatAvatar(
+                url: c.faceURL,
+                name: name,
+                size: 36,
+                radius: 5,
+              ),
+              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
+              onTap: () => Navigator.pop(sheetCtx, c),
+            );
+          },
+        ),
+      ),
+    );
+    if (target == null) return;
+    try {
+      await widget.controller.sendForward(
+        message: msg,
+        targetUserID: target.userID?.isNotEmpty == true ? target.userID : null,
+        targetGroupID:
+            target.groupID?.isNotEmpty == true ? target.groupID : null,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已转发'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('转发失败: $e')));
+    }
+  }
+
+  Future<void> _deleteSelected() async {
+    final selected = widget.controller.messages
+        .where((m) =>
+            m.clientMsgID != null && _selectedMsgIds.contains(m.clientMsgID))
+        .toList();
+    for (final msg in selected) {
+      await widget.controller.deleteMessage(msg);
+    }
+    if (!mounted) return;
+    _exitSelectMode();
+  }
+
   void _handleMessageTap(BuildContext context, Message msg) {
     switch (msg.contentType) {
       case MessageType.picture:
@@ -668,7 +1086,67 @@ class _ChatPageState extends State<ChatPage> {
         widget.onTapFile?.call(msg);
       case MessageType.location:
         widget.onTapLocation?.call(msg);
+      case MessageType.custom:
+        if (MessageFormatter.parseMeetingMessage(msg) != null) {
+          widget.onTapMeeting?.call(msg);
+        }
     }
+  }
+
+  void _showCallActionSheet(BuildContext context, ChatThemeData theme) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: theme.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(
+                Icons.videocam_outlined,
+                color: theme.primaryTextColor,
+              ),
+              title: Text(
+                '视频通话',
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                widget.onVideoCallTap?.call();
+              },
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            ListTile(
+              leading: Icon(
+                Icons.call_outlined,
+                color: theme.primaryTextColor,
+              ),
+              title: Text(
+                '语音通话',
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                widget.onVoiceCallTap?.call();
+              },
+            ),
+            Container(height: 8, color: theme.pageBackground),
+            ListTile(
+              title: Text(
+                '取消',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () => Navigator.of(sheetCtx).pop(),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   void _showDefaultActions(BuildContext context, Message msg, bool isSelf) {
@@ -711,6 +1189,24 @@ class _ChatPageState extends State<ChatPage> {
                   onTap: () {
                     Navigator.pop(sheetContext);
                     widget.controller.setQuoteMessage(msg);
+                  },
+                ),
+              if (msg.contentType != MessageType.revokeMessageNotification)
+                ListTile(
+                  leading: const Icon(Icons.shortcut_outlined),
+                  title: const Text('转发'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _forwardSingleMessage(msg);
+                  },
+                ),
+              if (msg.contentType != MessageType.revokeMessageNotification)
+                ListTile(
+                  leading: const Icon(Icons.checklist_outlined),
+                  title: const Text('多选'),
+                  onTap: () {
+                    Navigator.pop(sheetContext);
+                    _enterSelectMode(msg);
                   },
                 ),
               if (canRevoke)

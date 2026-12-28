@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
@@ -10,17 +11,23 @@ class MePage extends StatelessWidget {
     super.key,
     required this.userInfo,
     this.themeMode = ThemeMode.system,
+    this.languageLabel,
     this.onThemeModeChanged,
     this.onTapProfile,
     this.onTapBlacklist,
+    this.onTapLanguage,
+    this.onTapAbout,
     this.onLogout,
   });
 
   final UserInfo? userInfo;
   final ThemeMode themeMode;
+  final String? languageLabel;
   final ValueChanged<ThemeMode>? onThemeModeChanged;
   final VoidCallback? onTapProfile;
   final VoidCallback? onTapBlacklist;
+  final VoidCallback? onTapLanguage;
+  final VoidCallback? onTapAbout;
   final Future<void> Function()? onLogout;
 
   String get _displayName {
@@ -148,13 +155,41 @@ class MePage extends StatelessWidget {
                             ),
                           ),
                           const SizedBox(height: 6),
-                          Text(
-                            'ID: $_userID',
-                            maxLines: 1,
-                            overflow: TextOverflow.ellipsis,
-                            style: TextStyle(
-                              color: theme.secondaryTextColor,
-                              fontSize: 13,
+                          GestureDetector(
+                            behavior: HitTestBehavior.opaque,
+                            onTap: () {
+                              if (_userID.isEmpty) return;
+                              Clipboard.setData(ClipboardData(text: _userID));
+                              ScaffoldMessenger.of(context)
+                                ..hideCurrentSnackBar()
+                                ..showSnackBar(
+                                  const SnackBar(
+                                    content: Text('已复制ID'),
+                                    duration: Duration(seconds: 2),
+                                  ),
+                                );
+                            },
+                            child: Row(
+                              mainAxisSize: MainAxisSize.min,
+                              children: [
+                                Flexible(
+                                  child: Text(
+                                    'ID: $_userID',
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
+                                    style: TextStyle(
+                                      color: theme.secondaryTextColor,
+                                      fontSize: 13,
+                                    ),
+                                  ),
+                                ),
+                                const SizedBox(width: 4),
+                                Icon(
+                                  Icons.copy_rounded,
+                                  size: 13,
+                                  color: theme.secondaryTextColor,
+                                ),
+                              ],
                             ),
                           ),
                         ],
@@ -173,88 +208,62 @@ class MePage extends StatelessWidget {
           ),
           const SizedBox(height: 8),
           if (onTapBlacklist != null) ...[
-            Material(
-              color: theme.surfaceColor,
-              child: InkWell(
-                onTap: onTapBlacklist,
-                child: SizedBox(
-                  height: 54,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.block_outlined,
-                          color: theme.primaryTextColor,
-                          size: 22,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            '通讯录黑名单',
-                            style: TextStyle(
-                              color: theme.primaryTextColor,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: theme.hintTextColor,
-                          size: 20,
-                        ),
-                      ],
-                    ),
-                  ),
+            _row(
+              theme: theme,
+              icon: Icons.block_outlined,
+              label: '通讯录黑名单',
+              onTap: onTapBlacklist!,
+            ),
+            if (onThemeModeChanged != null || onTapLanguage != null)
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 50,
+                  color: theme.dividerColor,
                 ),
-              ),
+              )
+            else
+              const SizedBox(height: 8),
+          ],
+          if (onThemeModeChanged != null) ...[
+            _row(
+              theme: theme,
+              icon: Icons.dark_mode_outlined,
+              label: '外观',
+              trailing: _themeLabel(themeMode),
+              onTap: () => _pickThemeMode(context),
+            ),
+            if (onTapLanguage != null)
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 50,
+                  color: theme.dividerColor,
+                ),
+              )
+            else
+              const SizedBox(height: 8),
+          ],
+          if (onTapLanguage != null) ...[
+            _row(
+              theme: theme,
+              icon: Icons.language_outlined,
+              label: '语言设置',
+              trailing: languageLabel,
+              onTap: onTapLanguage!,
             ),
             const SizedBox(height: 8),
           ],
-          if (onThemeModeChanged != null) ...[
-            Material(
-              color: theme.surfaceColor,
-              child: InkWell(
-                onTap: () => _pickThemeMode(context),
-                child: SizedBox(
-                  height: 54,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Icon(
-                          Icons.dark_mode_outlined,
-                          color: theme.primaryTextColor,
-                          size: 22,
-                        ),
-                        const SizedBox(width: 12),
-                        Expanded(
-                          child: Text(
-                            '外观',
-                            style: TextStyle(
-                              color: theme.primaryTextColor,
-                              fontSize: 16,
-                            ),
-                          ),
-                        ),
-                        Text(
-                          _themeLabel(themeMode),
-                          style: TextStyle(
-                            color: theme.secondaryTextColor,
-                            fontSize: 14,
-                          ),
-                        ),
-                        const SizedBox(width: 4),
-                        Icon(
-                          Icons.chevron_right_rounded,
-                          color: theme.hintTextColor,
-                          size: 20,
-                        ),
-                      ],
-                    ),
-                  ),
-                ),
-              ),
+          if (onTapAbout != null) ...[
+            _row(
+              theme: theme,
+              icon: Icons.info_outline_rounded,
+              label: '关于我们',
+              onTap: onTapAbout!,
             ),
             const SizedBox(height: 8),
           ],
@@ -278,6 +287,57 @@ class MePage extends StatelessWidget {
               ),
             ),
         ],
+      ),
+    );
+  }
+
+  Widget _row({
+    required ChatThemeData theme,
+    required IconData icon,
+    required String label,
+    String? trailing,
+    required VoidCallback onTap,
+  }) {
+    return Material(
+      color: theme.surfaceColor,
+      child: InkWell(
+        onTap: onTap,
+        child: SizedBox(
+          height: 54,
+          child: Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 16),
+            child: Row(
+              children: [
+                Icon(icon, color: theme.primaryTextColor, size: 22),
+                const SizedBox(width: 12),
+                Expanded(
+                  child: Text(
+                    label,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 16,
+                    ),
+                  ),
+                ),
+                if (trailing != null) ...[
+                  Text(
+                    trailing,
+                    style: TextStyle(
+                      color: theme.secondaryTextColor,
+                      fontSize: 14,
+                    ),
+                  ),
+                  const SizedBox(width: 4),
+                ],
+                Icon(
+                  Icons.chevron_right_rounded,
+                  color: theme.hintTextColor,
+                  size: 20,
+                ),
+              ],
+            ),
+          ),
+        ),
       ),
     );
   }

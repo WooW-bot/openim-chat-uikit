@@ -28,6 +28,14 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
   final List<Message> _results = [];
   bool _searching = false;
   bool _searched = false;
+  int _selectedFilter = 0; // 0: 全部, 1: 图片, 2: 视频, 3: 文件
+
+  static const _filters = [
+    (label: '全部', types: <int>[]),
+    (label: '图片', types: [MessageType.picture]),
+    (label: '视频', types: [MessageType.video]),
+    (label: '文件', types: [MessageType.file]),
+  ];
 
   @override
   void dispose() {
@@ -37,7 +45,8 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
 
   Future<void> _search() async {
     final keyword = _ctrl.text.trim();
-    if (keyword.isEmpty) {
+    final filterTypes = _filters[_selectedFilter].types;
+    if (keyword.isEmpty && filterTypes.isEmpty) {
       setState(() {
         _results.clear();
         _searched = false;
@@ -54,7 +63,8 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
     try {
       final res = await OpenIM.iMManager.messageManager.searchLocalMessages(
         conversationID: widget.conversationID,
-        keywordList: [keyword],
+        keywordList: keyword.isEmpty ? const [] : [keyword],
+        messageTypeList: filterTypes,
         count: 50,
       );
       if (!mounted) return;
@@ -132,7 +142,33 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
           ),
         ),
       ),
-      body: _buildBody(theme),
+      body: Column(
+        children: [
+          Container(
+            color: theme.surfaceColor,
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 8),
+            child: Row(
+              children: [
+                for (var i = 0; i < _filters.length; i++)
+                  Padding(
+                    padding: const EdgeInsets.only(right: 8),
+                    child: ChoiceChip(
+                      label: Text(_filters[i].label),
+                      selected: _selectedFilter == i,
+                      onSelected: (_) {
+                        if (_selectedFilter == i) return;
+                        setState(() => _selectedFilter = i);
+                        _search();
+                      },
+                    ),
+                  ),
+              ],
+            ),
+          ),
+          Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+          Expanded(child: _buildBody(theme)),
+        ],
+      ),
     );
   }
 

@@ -18,8 +18,13 @@ class ChatInputBar extends StatefulWidget {
     this.focusNode,
     this.onPickImage,
     this.onTakePhoto,
+    this.onPickVideo,
     this.onPickLocation,
     this.onPickFile,
+    this.onPickCard,
+    this.onVoiceCallTap,
+    this.onVideoCallTap,
+    this.onMeetingTap,
     this.onVoiceTap,
     this.onRecordStart,
     this.onRecordStop,
@@ -38,8 +43,13 @@ class ChatInputBar extends StatefulWidget {
   final FocusNode? focusNode;
   final VoidCallback? onPickImage;
   final VoidCallback? onTakePhoto;
+  final VoidCallback? onPickVideo;
   final VoidCallback? onPickLocation;
   final VoidCallback? onPickFile;
+  final VoidCallback? onPickCard;
+  final VoidCallback? onVoiceCallTap;
+  final VoidCallback? onVideoCallTap;
+  final VoidCallback? onMeetingTap;
   final VoidCallback? onVoiceTap;
   final VoidCallback? onRecordStart;
   final ValueChanged<bool>? onRecordStop;
@@ -232,6 +242,22 @@ class _ChatInputBarState extends State<ChatInputBar> {
             widget.onTakePhoto?.call();
           },
         ),
+      if (widget.onVideoCallTap != null || widget.onVoiceCallTap != null)
+        _PanelItem(
+          icon: Icons.videocam_rounded,
+          label: widget.onVideoCallTap != null ? '视频通话' : '语音通话',
+          theme: theme,
+          onTap: () {
+            setState(() => _panel = _InputPanel.none);
+            if (widget.onVideoCallTap != null && widget.onVoiceCallTap != null) {
+              _showCallActionSheet(context, theme);
+            } else if (widget.onVideoCallTap != null) {
+              widget.onVideoCallTap?.call();
+            } else {
+              widget.onVoiceCallTap?.call();
+            }
+          },
+        ),
       if (widget.onPickLocation != null)
         _PanelItem(
           icon: Icons.location_on,
@@ -242,6 +268,16 @@ class _ChatInputBarState extends State<ChatInputBar> {
             widget.onPickLocation?.call();
           },
         ),
+      if (widget.onPickCard != null)
+        _PanelItem(
+          icon: Icons.contact_page_outlined,
+          label: '个人名片',
+          theme: theme,
+          onTap: () {
+            setState(() => _panel = _InputPanel.none);
+            widget.onPickCard?.call();
+          },
+        ),
       if (widget.onPickFile != null)
         _PanelItem(
           icon: Icons.folder,
@@ -250,6 +286,26 @@ class _ChatInputBarState extends State<ChatInputBar> {
           onTap: () {
             setState(() => _panel = _InputPanel.none);
             widget.onPickFile?.call();
+          },
+        ),
+      if (widget.onMeetingTap != null)
+        _PanelItem(
+          icon: Icons.video_call_rounded,
+          label: '会议',
+          theme: theme,
+          onTap: () {
+            setState(() => _panel = _InputPanel.none);
+            widget.onMeetingTap?.call();
+          },
+        ),
+      if (widget.onPickVideo != null)
+        _PanelItem(
+          icon: Icons.video_library_rounded,
+          label: '视频',
+          theme: theme,
+          onTap: () {
+            setState(() => _panel = _InputPanel.none);
+            widget.onPickVideo?.call();
           },
         ),
     ];
@@ -444,14 +500,24 @@ class _ChatInputBarState extends State<ChatInputBar> {
                     horizontal: 16,
                     vertical: 20,
                   ),
-                  child: Row(
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
                     children: [
-                      for (var i = 0; i < 4; i++)
-                        Expanded(
-                          child: i < panelItems.length
-                              ? panelItems[i]
-                              : const SizedBox.shrink(),
+                      for (var start = 0;
+                          start < panelItems.length;
+                          start += 4) ...[
+                        if (start > 0) const SizedBox(height: 16),
+                        Row(
+                          children: [
+                            for (var i = start; i < start + 4; i++)
+                              Expanded(
+                                child: i < panelItems.length
+                                    ? panelItems[i]
+                                    : const SizedBox.shrink(),
+                              ),
+                          ],
                         ),
+                      ],
                     ],
                   ),
                 ),
@@ -517,6 +583,56 @@ class _ChatInputBarState extends State<ChatInputBar> {
             fontSize: 15,
             fontWeight: FontWeight.w500,
           ),
+        ),
+      ),
+    );
+  }
+
+  void _showCallActionSheet(BuildContext context, ChatThemeData theme) {
+    showModalBottomSheet<void>(
+      context: context,
+      backgroundColor: theme.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        top: false,
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            ListTile(
+              leading: Icon(Icons.videocam_outlined, color: theme.primaryTextColor),
+              title: Text(
+                '视频通话',
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                widget.onVideoCallTap?.call();
+              },
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            ListTile(
+              leading: Icon(Icons.call_outlined, color: theme.primaryTextColor),
+              title: Text(
+                '语音通话',
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () {
+                Navigator.of(sheetCtx).pop();
+                widget.onVoiceCallTap?.call();
+              },
+            ),
+            Container(height: 8, color: theme.pageBackground),
+            ListTile(
+              title: Text(
+                '取消',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
+              ),
+              onTap: () => Navigator.of(sheetCtx).pop(),
+            ),
+          ],
         ),
       ),
     );

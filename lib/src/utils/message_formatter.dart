@@ -20,10 +20,28 @@ class MessageFormatter {
       case MessageType.friendAddedNotification:
       case MessageType.friendApplicationApprovedNotification:
         return '你们已成为好友';
+      case MessageType.friendApplicationRejectedNotification:
+        return '对方拒绝了好友申请';
+      case MessageType.friendApplicationNotification:
+        return '收到新的好友申请';
+      case MessageType.friendDeletedNotification:
+        return '已删除好友';
       case MessageType.friendRemarkSetNotification:
         return '已修改好友备注';
+      case MessageType.blackAddedNotification:
+        return '已加入黑名单';
+      case MessageType.blackDeletedNotification:
+        return '已移出黑名单';
       case MessageType.groupCreatedNotification:
         return '群聊已创建';
+      case MessageType.groupInfoSetNotification:
+        return '群信息已修改';
+      case MessageType.joinGroupApplicationNotification:
+        return '收到新的入群申请';
+      case MessageType.groupApplicationAcceptedNotification:
+        return '入群申请已通过';
+      case MessageType.groupApplicationRejectedNotification:
+        return '入群申请已拒绝';
       case MessageType.memberInvitedNotification:
       case MessageType.memberEnterNotification:
         return '新成员加入群聊';
@@ -35,19 +53,61 @@ class MessageFormatter {
         return '群名称已修改';
       case MessageType.groupInfoSetAnnouncementNotification:
         return '群公告已更新';
+      case MessageType.groupMemberMutedNotification:
+        return '有成员被禁言';
+      case MessageType.groupMemberCancelMutedNotification:
+        return '有成员被解除禁言';
       case MessageType.groupMutedNotification:
         return '已开启全员禁言';
       case MessageType.groupCancelMutedNotification:
         return '已关闭全员禁言';
+      case MessageType.groupMemberInfoChangedNotification:
+        return '群成员信息已变更';
+      case MessageType.groupMemberSetToAdminNotification:
+        return '有成员被设为管理员';
+      case MessageType.groupMemberSetToOrdinaryUserNotification:
+        return '有成员被取消管理员';
       case MessageType.groupOwnerTransferredNotification:
         return '群主已转让';
       case MessageType.dismissGroupNotification:
         return '群聊已解散';
       case MessageType.burnAfterReadingNotification:
         return '已变更阅后即焚设置';
+      case MessageType.oaNotification:
+        return _formatNotificationDetail(msg, fallback: '收到一条系统通知');
+      case MessageType.businessNotification:
+        return _formatNotificationDetail(msg, fallback: '收到一条业务通知');
+      case MessageType.conversationChangeNotification:
+      case MessageType.userInfoUpdatedNotification:
+        // Silent state-sync notifications; do not render chat tip rows.
+        return '';
       default:
         return '';
     }
+  }
+
+  static String _formatNotificationDetail(
+    Message msg, {
+    required String fallback,
+  }) {
+    final defaultTips = msg.notificationElem?.defaultTips?.trim();
+    if (defaultTips != null && defaultTips.isNotEmpty) return defaultTips;
+    final detail = msg.notificationElem?.detail?.trim();
+    if (detail != null && detail.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(detail);
+        if (decoded is Map) {
+          final text = decoded['text'] ??
+              decoded['notificationName'] ??
+              decoded['title'] ??
+              decoded['msg'];
+          if (text != null && text.toString().trim().isNotEmpty) {
+            return text.toString().trim();
+          }
+        }
+      } catch (_) {}
+    }
+    return fallback;
   }
 
   /// Replaces raw `@AtAllTag` and `@userID` tokens with readable display names.
@@ -123,7 +183,19 @@ class MessageFormatter {
         return '[聊天记录]';
       case MessageType.customFace:
         return '[表情]';
+      case MessageType.advancedText:
+        final text = msg.advancedTextElem?.text?.trim() ?? '';
+        return text.isNotEmpty ? text : '[富文本消息]';
       case MessageType.custom:
+      case MessageType.customMsgNotTriggerConversation:
+        final call = parseCallMessage(msg);
+        if (call != null) {
+          return formatCallPreview(call);
+        }
+        final meeting = parseMeetingMessage(msg);
+        if (meeting != null) {
+          return '[会议] ${meeting.title}';
+        }
         return msg.customElem?.description?.trim().isNotEmpty == true
             ? msg.customElem!.description!
             : '[自定义消息]';
@@ -155,12 +227,129 @@ class MessageFormatter {
         return '[聊天记录]';
       case MessageType.customFace:
         return '[表情]';
+      case MessageType.advancedText:
+        final text = msg.advancedTextElem?.text?.trim() ?? '';
+        return text.isNotEmpty ? text : '[富文本消息]';
       case MessageType.custom:
+      case MessageType.customMsgNotTriggerConversation:
+        final call = parseCallMessage(msg);
+        if (call != null) {
+          return formatCallPreview(call);
+        }
+        final meeting = parseMeetingMessage(msg);
+        if (meeting != null) {
+          return '[会议] ${meeting.title}';
+        }
         return msg.customElem?.description?.trim().isNotEmpty == true
             ? msg.customElem!.description!
             : '[自定义消息]';
       default:
         return '[暂不支持的消息类型]';
+    }
+  }
+
+  /// Extracts a remote image URL from a `FaceElem.data` field if present.
+  static String? parseFaceUrl(FaceElem? elem) {
+    final raw = elem?.data?.trim();
+    if (raw == null || raw.isEmpty) return null;
+    if (raw.startsWith('http://') || raw.startsWith('https://')) return raw;
+    if (raw.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) {
+          final url = decoded['url']?.toString().trim();
+          if (url != null &&
+              (url.startsWith('http://') || url.startsWith('https://'))) {
+            return url;
+          }
+        }
+      } catch (_) {}
+    }
+    return null;
+  }
+
+  /// Parses an OpenIM meeting invitation card custom message (`customType == 902`).
+  static ({
+    String meetingID,
+    String title,
+    String creatorUserID,
+    String? groupID,
+    int startTime,
+    String status,
+  })? parseMeetingMessage(Message msg) {
+    if (msg.contentType != MessageType.custom) return null;
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['customType'] != 902) return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final meetingID = data['meetingID']?.toString() ?? '';
+      if (meetingID.isEmpty) return null;
+      return (
+        meetingID: meetingID,
+        title: (data['title'] ?? '会议').toString(),
+        creatorUserID: (data['creatorUserID'] ?? '').toString(),
+        groupID: data['groupID']?.toString(),
+        startTime: (data['startTime'] as num?)?.toInt() ?? 0,
+        status: (data['status'] ?? 'ongoing').toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Parses an OpenIM call-history custom message (`customType == 901`).
+  static ({String state, String type, int duration})? parseCallMessage(
+    Message msg,
+  ) {
+    if (msg.contentType != MessageType.custom) return null;
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['customType'] != 901) return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final state = data['state']?.toString() ?? '';
+      final type = data['type']?.toString() ?? 'audio';
+      final duration = (data['duration'] as num?)?.toInt() ?? 0;
+      return (state: state, type: type, duration: duration);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Formats a parsed call-history record into a compact display label.
+  static String formatCallPreview(
+    ({String state, String type, int duration}) call, {
+    bool isSelf = false,
+  }) {
+    final isVideo = call.type == 'video';
+    switch (call.state) {
+      case 'cancel':
+        return isSelf ? '已取消' : '对方已取消';
+      case 'beCanceled':
+        return isSelf ? '对方已取消' : '对方已取消';
+      case 'reject':
+        return isSelf ? '已拒绝' : '对方已拒绝';
+      case 'beRejected':
+        return '对方已拒绝';
+      case 'timeout':
+        return isSelf ? '对方无应答' : '未接听';
+      case 'hangup':
+      case 'beHangup':
+        if (call.duration > 0) {
+          final m = (call.duration ~/ 60).toString().padLeft(2, '0');
+          final s = (call.duration % 60).toString().padLeft(2, '0');
+          return '通话时长 $m:$s';
+        }
+        return isVideo ? '[视频通话]' : '[语音通话]';
+      default:
+        return isVideo ? '[视频通话]' : '[语音通话]';
     }
   }
 

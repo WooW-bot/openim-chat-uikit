@@ -102,6 +102,96 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
     await _load();
   }
 
+  Future<void> _showMemberActions(GroupMembersInfo member) async {
+    final selfId = OpenIM.iMManager.userID;
+    final uid = member.userID;
+    if (uid == null || uid.isEmpty || uid == selfId) return;
+    final selfMember = _members.where((m) => m.userID == selfId).firstOrNull;
+    final selfRole = selfMember?.roleLevel ?? 20;
+    final isOwner = selfRole == 100;
+    final isAdmin = selfRole == 60;
+    if (!isOwner && !isAdmin) return;
+    if (member.roleLevel == 100) return;
+
+    final targetIsAdmin = member.roleLevel == 60;
+    final isMuted = (member.muteEndTime ?? 0) >
+        DateTime.now().millisecondsSinceEpoch;
+
+    showModalBottomSheet<void>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (isOwner)
+              ListTile(
+                leading: const Icon(Icons.admin_panel_settings_outlined),
+                title: Text(targetIsAdmin ? '取消管理员' : '设为管理员'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await OpenIM.iMManager.groupManager.setGroupMemberInfo(
+                    groupMembersInfo: SetGroupMemberInfo(
+                      groupID: widget.groupID,
+                      userID: uid,
+                      roleLevel: targetIsAdmin ? 20 : 60,
+                    ),
+                  );
+                  widget.onChanged?.call();
+                  await _load();
+                },
+              ),
+            if (isOwner || !targetIsAdmin)
+              ListTile(
+                leading: Icon(
+                  isMuted ? Icons.volume_up_outlined : Icons.volume_off_outlined,
+                ),
+                title: Text(isMuted ? '解除禁言' : '禁言 10 分钟'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await OpenIM.iMManager.groupManager.changeGroupMemberMute(
+                    groupID: widget.groupID,
+                    userID: uid,
+                    seconds: isMuted ? 0 : 600,
+                  );
+                  widget.onChanged?.call();
+                  await _load();
+                },
+              ),
+            if (isOwner)
+              ListTile(
+                leading: const Icon(Icons.swap_horiz_rounded),
+                title: const Text('转让群主'),
+                onTap: () async {
+                  Navigator.pop(sheetCtx);
+                  await OpenIM.iMManager.groupManager.transferGroupOwner(
+                    groupID: widget.groupID,
+                    userID: uid,
+                  );
+                  widget.onChanged?.call();
+                  await _load();
+                },
+              ),
+            if (isOwner || !targetIsAdmin)
+              ListTile(
+                leading: Icon(
+                  Icons.person_remove_outlined,
+                  color: ChatThemeData.of(context).dangerColor,
+                ),
+                title: Text(
+                  '移出群聊',
+                  style: TextStyle(color: ChatThemeData.of(context).dangerColor),
+                ),
+                onTap: () {
+                  Navigator.pop(sheetCtx);
+                  _confirmKick(member);
+                },
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   static String _nameOf(GroupMembersInfo m) {
     final nick = m.nickname?.trim() ?? '';
     return nick.isNotEmpty ? nick : (m.userID ?? '');
@@ -223,64 +313,69 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                             m.userID != selfId &&
                             m.roleLevel != 100;
 
-                        return Container(
-                          color: theme.surfaceColor,
-                          height: 56,
-                          padding: const EdgeInsets.symmetric(horizontal: 16),
-                          child: Row(
-                            children: [
-                              WeChatAvatar(
-                                url: m.faceURL,
-                                name: name,
-                                size: 40,
-                                radius: 5,
-                              ),
-                              const SizedBox(width: 12),
-                              Expanded(
-                                child: Text(
-                                  name,
-                                  maxLines: 1,
-                                  overflow: TextOverflow.ellipsis,
-                                  style: TextStyle(
-                                    color: theme.primaryTextColor,
-                                    fontSize: 16,
-                                  ),
+                        return InkWell(
+                          onTap: _kickMode
+                              ? null
+                              : () => _showMemberActions(m),
+                          child: Container(
+                            color: theme.surfaceColor,
+                            height: 56,
+                            padding: const EdgeInsets.symmetric(horizontal: 16),
+                            child: Row(
+                              children: [
+                                WeChatAvatar(
+                                  url: m.faceURL,
+                                  name: name,
+                                  size: 40,
+                                  radius: 5,
                                 ),
-                              ),
-                              if (role != null)
-                                Container(
-                                  margin: const EdgeInsets.only(right: 6),
-                                  padding: const EdgeInsets.symmetric(
-                                    horizontal: 6,
-                                    vertical: 2,
-                                  ),
-                                  decoration: BoxDecoration(
-                                    color: (m.roleLevel == 100
-                                            ? const Color(0xFFFA9D3B)
-                                            : theme.primaryColor)
-                                        .withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(4),
-                                  ),
+                                const SizedBox(width: 12),
+                                Expanded(
                                   child: Text(
-                                    role,
+                                    name,
+                                    maxLines: 1,
+                                    overflow: TextOverflow.ellipsis,
                                     style: TextStyle(
-                                      color: m.roleLevel == 100
-                                          ? const Color(0xFFFA9D3B)
-                                          : theme.primaryColor,
-                                      fontSize: 11,
+                                      color: theme.primaryTextColor,
+                                      fontSize: 16,
                                     ),
                                   ),
                                 ),
-                              if (removable)
-                                IconButton(
-                                  onPressed: () => _confirmKick(m),
-                                  icon: Icon(
-                                    Icons.remove_circle_outline_rounded,
-                                    color: theme.dangerColor,
-                                    size: 22,
+                                if (role != null)
+                                  Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: (m.roleLevel == 100
+                                              ? const Color(0xFFFA9D3B)
+                                              : theme.primaryColor)
+                                          .withValues(alpha: 0.14),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      role,
+                                      style: TextStyle(
+                                        color: m.roleLevel == 100
+                                            ? const Color(0xFFFA9D3B)
+                                            : theme.primaryColor,
+                                        fontSize: 11,
+                                      ),
+                                    ),
                                   ),
-                                ),
-                            ],
+                                if (removable)
+                                  IconButton(
+                                    onPressed: () => _confirmKick(m),
+                                    icon: Icon(
+                                      Icons.remove_circle_outline_rounded,
+                                      color: theme.dangerColor,
+                                      size: 22,
+                                    ),
+                                  ),
+                              ],
+                            ),
                           ),
                         );
                       },

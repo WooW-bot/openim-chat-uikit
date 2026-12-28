@@ -302,6 +302,201 @@ class ChatController extends ChangeNotifier {
     );
   }
 
+  Future<void> sendVideo({
+    required String videoPath,
+    required String videoType,
+    required int duration,
+    required String snapshotPath,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanVideo = videoPath.trim();
+    final cleanSnap = snapshotPath.trim();
+    if (_disposed || cleanVideo.isEmpty || cleanSnap.isEmpty) return;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createVideoMessageFromFullPath(
+        videoPath: cleanVideo,
+        videoType: videoType.trim().isNotEmpty ? videoType.trim() : 'mp4',
+        duration: duration,
+        snapshotPath: cleanSnap,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[视频]'),
+    );
+  }
+
+  Future<void> sendCard({
+    required String userID,
+    required String nickname,
+    String? faceURL,
+    String? ex,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    final cleanId = userID.trim();
+    if (_disposed || cleanId.isEmpty) return;
+    final displayName = nickname.trim().isNotEmpty ? nickname.trim() : cleanId;
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createCardMessage(
+        userID: cleanId,
+        nickname: displayName,
+        faceURL: faceURL,
+        ex: ex,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[名片] $displayName'),
+    );
+  }
+
+  /// Sends a custom sticker/emoji message (`115`).
+  Future<void> sendFace({
+    int index = -1,
+    String? data,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    if (_disposed) return;
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createFaceMessage(
+        index: index,
+        data: data,
+      ),
+      offlinePushInfo: offlinePushInfo ??
+          OfflinePushInfo(title: 'New Message', desc: '[表情]'),
+    );
+  }
+
+  /// Sends a generic custom message (`110`).
+  Future<void> sendCustom({
+    required String data,
+    String extension = '',
+    String description = '',
+    bool isOnlineOnly = false,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    if (_disposed) return;
+    final pushInfo = offlinePushInfo ??
+        OfflinePushInfo(
+          title: 'New Message',
+          desc: description.trim().isNotEmpty ? description.trim() : '[自定义消息]',
+        );
+    if (isOnlineOnly) {
+      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
+        data: data,
+        extension: extension,
+        description: description,
+      );
+      await OpenIM.iMManager.messageManager.sendMessage(
+        message: draft,
+        userID: userID,
+        groupID: groupID,
+        offlinePushInfo: pushInfo,
+        isOnlineOnly: true,
+      );
+      return;
+    }
+
+    await _sendDraft(
+      () => OpenIM.iMManager.messageManager.createCustomMessage(
+        data: data,
+        extension: extension,
+        description: description,
+      ),
+      offlinePushInfo: pushInfo,
+    );
+  }
+
+  /// Sends a merged-forward message (`107`) to the target conversation
+  /// (defaults to the current conversation when [targetUserID]/[targetGroupID]
+  /// are omitted).
+  Future<void> sendMerger({
+    required List<Message> messageList,
+    required String title,
+    List<String>? summaryList,
+    String? targetUserID,
+    String? targetGroupID,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    if (_disposed || messageList.isEmpty) return;
+    final sorted = List<Message>.from(messageList)
+      ..sort((a, b) => (a.sendTime ?? 0).compareTo(b.sendTime ?? 0));
+    final summaries = summaryList ??
+        sorted.take(4).map((m) {
+          final sender = m.senderNickname?.trim().isNotEmpty == true
+              ? m.senderNickname!.trim()
+              : (m.sendID ?? '');
+          return '$sender: ${MessageFormatter.bubbleText(m)}';
+        }).toList();
+
+    final recvUserID = targetUserID ?? userID;
+    final recvGroupID = targetGroupID ?? groupID;
+    final isSameConversation =
+        (recvUserID == userID && recvGroupID == groupID);
+    final pushInfo = offlinePushInfo ??
+        OfflinePushInfo(title: 'New Message', desc: '[聊天记录] $title');
+
+    if (isSameConversation) {
+      await _sendDraft(
+        () => OpenIM.iMManager.messageManager.createMergerMessage(
+          messageList: sorted,
+          title: title,
+          summaryList: summaries,
+        ),
+        offlinePushInfo: pushInfo,
+      );
+      return;
+    }
+
+    final draft = await OpenIM.iMManager.messageManager.createMergerMessage(
+      messageList: sorted,
+      title: title,
+      summaryList: summaries,
+    );
+    await OpenIM.iMManager.messageManager.sendMessage(
+      message: draft,
+      userID: recvUserID,
+      groupID: recvGroupID,
+      offlinePushInfo: pushInfo,
+    );
+  }
+
+  /// Forwards a single message to [targetUserID] or [targetGroupID]
+  /// (defaults to the current conversation when both are omitted).
+  Future<void> sendForward({
+    required Message message,
+    String? targetUserID,
+    String? targetGroupID,
+    OfflinePushInfo? offlinePushInfo,
+  }) async {
+    if (_disposed) return;
+    final recvUserID = targetUserID ?? userID;
+    final recvGroupID = targetGroupID ?? groupID;
+    final isSameConversation =
+        (recvUserID == userID && recvGroupID == groupID);
+    final pushInfo = offlinePushInfo ??
+        OfflinePushInfo(
+          title: 'New Message',
+          desc: MessageFormatter.bubbleText(message),
+        );
+
+    if (isSameConversation) {
+      await _sendDraft(
+        () => OpenIM.iMManager.messageManager
+            .createForwardMessage(message: message),
+        offlinePushInfo: pushInfo,
+      );
+      return;
+    }
+
+    final draft = await OpenIM.iMManager.messageManager
+        .createForwardMessage(message: message);
+    await OpenIM.iMManager.messageManager.sendMessage(
+      message: draft,
+      userID: recvUserID,
+      groupID: recvGroupID,
+      offlinePushInfo: pushInfo,
+    );
+  }
+
   Future<void> sendAtText(
     String text, {
     required List<String> atUserIDList,
