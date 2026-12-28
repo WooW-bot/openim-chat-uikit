@@ -3,6 +3,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../widgets/group_mute_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 
 /// Full group members list page with optional kick mode for owners/admins.
@@ -129,15 +130,22 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                 title: Text(targetIsAdmin ? '取消管理员' : '设为管理员'),
                 onTap: () async {
                   Navigator.pop(sheetCtx);
-                  await OpenIM.iMManager.groupManager.setGroupMemberInfo(
-                    groupMembersInfo: SetGroupMemberInfo(
-                      groupID: widget.groupID,
-                      userID: uid,
-                      roleLevel: targetIsAdmin ? 20 : 60,
-                    ),
-                  );
-                  widget.onChanged?.call();
-                  await _load();
+                  try {
+                    await OpenIM.iMManager.groupManager.setGroupMemberInfo(
+                      groupMembersInfo: SetGroupMemberInfo(
+                        groupID: widget.groupID,
+                        userID: uid,
+                        roleLevel: targetIsAdmin ? 20 : 60,
+                      ),
+                    );
+                    widget.onChanged?.call();
+                    await _load();
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+                  }
                 },
               ),
             if (isOwner || !targetIsAdmin)
@@ -145,16 +153,38 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                 leading: Icon(
                   isMuted ? Icons.volume_up_outlined : Icons.volume_off_outlined,
                 ),
-                title: Text(isMuted ? '解除禁言' : '禁言 10 分钟'),
+                title: Text(isMuted ? '管理禁言 / 解除' : '设置禁言'),
                 onTap: () async {
                   Navigator.pop(sheetCtx);
-                  await OpenIM.iMManager.groupManager.changeGroupMemberMute(
-                    groupID: widget.groupID,
-                    userID: uid,
-                    seconds: isMuted ? 0 : 600,
+                  final seconds = await showGroupMuteDurationSheet(
+                    context,
+                    displayName: _nameOf(member),
+                    isMuted: isMuted,
                   );
-                  widget.onChanged?.call();
-                  await _load();
+                  if (seconds == null || !mounted) return;
+                  try {
+                    await OpenIM.iMManager.groupManager.changeGroupMemberMute(
+                      groupID: widget.groupID,
+                      userID: uid,
+                      seconds: seconds,
+                    );
+                    widget.onChanged?.call();
+                    await _load();
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(
+                        SnackBar(
+                          content: Text(seconds == 0 ? '已解除禁言' : '已设置禁言'),
+                          duration: const Duration(seconds: 2),
+                        ),
+                      );
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+                  }
                 },
               ),
             if (isOwner)
@@ -163,12 +193,19 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                 title: const Text('转让群主'),
                 onTap: () async {
                   Navigator.pop(sheetCtx);
-                  await OpenIM.iMManager.groupManager.transferGroupOwner(
-                    groupID: widget.groupID,
-                    userID: uid,
-                  );
-                  widget.onChanged?.call();
-                  await _load();
+                  try {
+                    await OpenIM.iMManager.groupManager.transferGroupOwner(
+                      groupID: widget.groupID,
+                      userID: uid,
+                    );
+                    widget.onChanged?.call();
+                    await _load();
+                  } catch (e) {
+                    if (!mounted) return;
+                    ScaffoldMessenger.of(context)
+                      ..hideCurrentSnackBar()
+                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+                  }
                 },
               ),
             if (isOwner || !targetIsAdmin)
@@ -309,6 +346,7 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                         final m = filtered[index];
                         final name = _nameOf(m);
                         final role = _roleLabel(m.roleLevel);
+                        final muteLabel = formatMuteUntilLabel(m.muteEndTime);
                         final removable = _kickMode &&
                             m.userID != selfId &&
                             m.roleLevel != 100;
@@ -341,6 +379,26 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
                                     ),
                                   ),
                                 ),
+                                if (muteLabel != null)
+                                  Container(
+                                    margin: const EdgeInsets.only(right: 6),
+                                    padding: const EdgeInsets.symmetric(
+                                      horizontal: 6,
+                                      vertical: 2,
+                                    ),
+                                    decoration: BoxDecoration(
+                                      color: theme.dangerColor
+                                          .withValues(alpha: 0.12),
+                                      borderRadius: BorderRadius.circular(4),
+                                    ),
+                                    child: Text(
+                                      muteLabel,
+                                      style: TextStyle(
+                                        color: theme.dangerColor,
+                                        fontSize: 11,
+                                      ),
+                                    ),
+                                  ),
                                 if (role != null)
                                   Container(
                                     margin: const EdgeInsets.only(right: 6),

@@ -54,13 +54,13 @@ class MessageFormatter {
       case MessageType.groupInfoSetAnnouncementNotification:
         return '群公告已更新';
       case MessageType.groupMemberMutedNotification:
-        return '有成员被禁言';
+        return _formatGroupMemberMuted(msg);
       case MessageType.groupMemberCancelMutedNotification:
-        return '有成员被解除禁言';
+        return _formatGroupMemberCancelMuted(msg);
       case MessageType.groupMutedNotification:
-        return '已开启全员禁言';
+        return _formatGroupMuted(msg, muted: true);
       case MessageType.groupCancelMutedNotification:
-        return '已关闭全员禁言';
+        return _formatGroupMuted(msg, muted: false);
       case MessageType.groupMemberInfoChangedNotification:
         return '群成员信息已变更';
       case MessageType.groupMemberSetToAdminNotification:
@@ -72,7 +72,7 @@ class MessageFormatter {
       case MessageType.dismissGroupNotification:
         return '群聊已解散';
       case MessageType.burnAfterReadingNotification:
-        return '已变更阅后即焚设置';
+        return _formatBurnAfterReading(msg, isSelf: isSelf);
       case MessageType.oaNotification:
         return _formatNotificationDetail(msg, fallback: '收到一条系统通知');
       case MessageType.businessNotification:
@@ -108,6 +108,86 @@ class MessageFormatter {
       } catch (_) {}
     }
     return fallback;
+  }
+
+  static Map<String, dynamic>? _decodeDetailMap(Message msg) {
+    final detail = msg.notificationElem?.detail?.trim();
+    if (detail == null || detail.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(detail);
+      if (decoded is Map<String, dynamic>) return decoded;
+      if (decoded is Map) return Map<String, dynamic>.from(decoded);
+    } catch (_) {}
+    return null;
+  }
+
+  static String? _memberDisplayName(dynamic raw) {
+    if (raw is! Map) return null;
+    final uid = (raw['userID'] ?? '').toString().trim();
+    final selfId = OpenIM.iMManager.userID;
+    if (uid.isNotEmpty && selfId.isNotEmpty && uid == selfId) return '你';
+    final nick = (raw['nickname'] ?? '').toString().trim();
+    if (nick.isNotEmpty) return nick;
+    return uid.isNotEmpty ? uid : null;
+  }
+
+  static String? _formatMuteSeconds(dynamic raw) {
+    final seconds = (raw is num) ? raw.toInt() : int.tryParse('$raw');
+    if (seconds == null || seconds <= 0) return null;
+    if (seconds % 86400 == 0) return '${seconds ~/ 86400} 天';
+    if (seconds % 3600 == 0) return '${seconds ~/ 3600} 小时';
+    if (seconds % 60 == 0) return '${seconds ~/ 60} 分钟';
+    return '$seconds 秒';
+  }
+
+  static String _formatGroupMemberMuted(Message msg) {
+    final map = _decodeDetailMap(msg);
+    if (map == null) return '有成员被禁言';
+    final op = _memberDisplayName(map['opUser']);
+    final target = _memberDisplayName(map['mutedUser']);
+    final duration = _formatMuteSeconds(map['mutedSeconds']);
+    if (op != null && target != null) {
+      if (duration != null) return '$op 将 $target 禁言了 $duration';
+      return '$op 将 $target 禁言';
+    }
+    if (target != null) {
+      if (duration != null) return '$target 被禁言了 $duration';
+      return '$target 被禁言';
+    }
+    return '有成员被禁言';
+  }
+
+  static String _formatGroupMemberCancelMuted(Message msg) {
+    final map = _decodeDetailMap(msg);
+    if (map == null) return '有成员被解除禁言';
+    final op = _memberDisplayName(map['opUser']);
+    final target = _memberDisplayName(map['mutedUser']);
+    if (op != null && target != null) return '$op 解除了 $target 的禁言';
+    if (target != null) return '$target 的禁言已解除';
+    return '有成员被解除禁言';
+  }
+
+  static String _formatGroupMuted(Message msg, {required bool muted}) {
+    final map = _decodeDetailMap(msg);
+    final op = map != null ? _memberDisplayName(map['opUser']) : null;
+    if (op != null) {
+      return muted ? '$op 开启了全员禁言' : '$op 关闭了全员禁言';
+    }
+    return muted ? '已开启全员禁言' : '已关闭全员禁言';
+  }
+
+  static String _formatBurnAfterReading(Message msg, {bool isSelf = false}) {
+    final map = _decodeDetailMap(msg);
+    if (map == null) return '已变更阅后即焚设置';
+    final actor = isSelf ? '你' : '对方';
+    final isPrivate = map['isPrivate'];
+    if (isPrivate == true) {
+      final duration = _formatMuteSeconds(map['burnDuration']);
+      if (duration != null) return '$actor开启了阅后即焚（已读 $duration 后销毁）';
+      return '$actor开启了阅后即焚';
+    }
+    if (isPrivate == false) return '$actor关闭了阅后即焚';
+    return '已变更阅后即焚设置';
   }
 
   /// Replaces raw `@AtAllTag` and `@userID` tokens with readable display names.

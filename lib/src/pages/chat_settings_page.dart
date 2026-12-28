@@ -1,8 +1,11 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
+import '../event_bridge.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/wechat_avatar.dart';
 import 'chat_history_search_page.dart';
@@ -39,10 +42,19 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   late bool _isMuted;
   late bool _isPinned;
   late bool _isPrivateChat;
+  late int _burnDuration;
   late String _displayName;
   GroupInfo? _groupInfo;
   bool _busy = false;
   List<GroupMembersInfo> _members = const [];
+  StreamSubscription<List<ConversationInfo>>? _convSub;
+
+  static const List<({String label, int seconds})> _burnPresets = [
+    (label: '30 秒', seconds: 30),
+    (label: '5 分钟', seconds: 300),
+    (label: '1 小时', seconds: 3600),
+    (label: '1 天', seconds: 86400),
+  ];
 
   bool get _isGroup =>
       widget.conversation.isGroupChat &&
@@ -55,12 +67,76 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     _isMuted = (info.recvMsgOpt ?? 0) != 0;
     _isPinned = info.isPinned ?? false;
     _isPrivateChat = info.isPrivateChat ?? false;
+    _burnDuration =
+        (info.burnDuration ?? 0) > 0 ? info.burnDuration! : 30;
     _displayName = info.showName?.trim().isNotEmpty == true
         ? info.showName!
         : (info.userID ?? info.groupID ?? info.conversationID);
     if (_isGroup) {
       _loadMembers();
       _loadGroupInfo();
+    }
+    _loadLatestConversation();
+    _convSub = UIKitEventBridge.instance.conversationsChanged.listen((list) {
+      if (!mounted || _busy) return;
+      for (final c in list) {
+        if (c.conversationID != widget.conversation.conversationID) continue;
+        final nextMuted = (c.recvMsgOpt ?? 0) != 0;
+        final nextPinned = c.isPinned ?? false;
+        final nextPrivate = c.isPrivateChat ?? false;
+        final nextBurn =
+            (c.burnDuration ?? 0) > 0 ? c.burnDuration! : _burnDuration;
+        if (nextMuted != _isMuted ||
+            nextPinned != _isPinned ||
+            nextPrivate != _isPrivateChat ||
+            nextBurn != _burnDuration) {
+          setState(() {
+            _isMuted = nextMuted;
+            _isPinned = nextPinned;
+            _isPrivateChat = nextPrivate;
+            _burnDuration = nextBurn;
+          });
+        }
+        break;
+      }
+    });
+  }
+
+  @override
+  void dispose() {
+    _convSub?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _loadLatestConversation() async {
+    final info = widget.conversation;
+    final sourceID = _isGroup ? info.groupID : info.userID;
+    final sessionType =
+        info.conversationType ??
+        (_isGroup ? ConversationType.superGroup : ConversationType.single);
+    if (sourceID == null || sourceID.isEmpty) return;
+    try {
+      final latest = await OpenIM.iMManager.conversationManager
+          .getOneConversation(sourceID: sourceID, sessionType: sessionType);
+      if (!mounted || _busy) return;
+      final nextMuted = (latest.recvMsgOpt ?? 0) != 0;
+      final nextPinned = latest.isPinned ?? false;
+      final nextPrivate = latest.isPrivateChat ?? false;
+      final nextBurn =
+          (latest.burnDuration ?? 0) > 0 ? latest.burnDuration! : _burnDuration;
+      if (nextMuted != _isMuted ||
+          nextPinned != _isPinned ||
+          nextPrivate != _isPrivateChat ||
+          nextBurn != _burnDuration) {
+        setState(() {
+          _isMuted = nextMuted;
+          _isPinned = nextPinned;
+          _isPrivateChat = nextPrivate;
+          _burnDuration = nextBurn;
+        });
+      }
+    } catch (e) {
+      debugPrint('ChatSettingsPage._loadLatestConversation failed: $e');
     }
   }
 
@@ -134,12 +210,104 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     try {
       await OpenIM.iMManager.conversationManager.setConversation(
         widget.conversation.conversationID,
-        ConversationReq(isPrivateChat: value),
+        ConversationReq(
+          isPrivateChat: value,
+          burnDuration: _burnDuration,
+        ),
       );
       widget.onChanged?.call();
     } catch (e) {
       debugPrint('ChatSettingsPage._togglePrivateChat failed: $e');
       if (mounted) setState(() => _isPrivateChat = !value);
+    } finally {
+      if (mounted) setState(() => _busy = false);
+    }
+  }
+
+  String _formatBurnLabel(int seconds) {
+    for (final p in _burnPresets) {
+      if (p.seconds == seconds) return p.label;
+    }
+    if (seconds % 86400 == 0) return '${seconds ~/ 86400} 天';
+    if (seconds % 3600 == 0) return '${seconds ~/ 3600} 小时';
+    if (seconds % 60 == 0) return '${seconds ~/ 60} 分钟';
+    return '$seconds 秒';
+  }
+
+  Future<void> _pickBurnDuration() async {
+    if (_busy) return;
+    final theme = ChatThemeData.of(context);
+    final selected = await showModalBottomSheet<int>(
+      context: context,
+      backgroundColor: theme.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (sheetCtx) => SafeArea(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
+              child: Text(
+                '设置消息已读后销毁时间',
+                style: TextStyle(color: theme.secondaryTextColor, fontSize: 13),
+              ),
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            for (final preset in _burnPresets)
+              ListTile(
+                title: Text(
+                  preset.label,
+                  textAlign: TextAlign.center,
+                  style: TextStyle(
+                    color: _burnDuration == preset.seconds
+                        ? theme.primaryColor
+                        : theme.primaryTextColor,
+                    fontSize: 16,
+                    fontWeight: _burnDuration == preset.seconds
+                        ? FontWeight.w500
+                        : FontWeight.w400,
+                  ),
+                ),
+                onTap: () => Navigator.pop(sheetCtx, preset.seconds),
+              ),
+            Container(height: 6, color: theme.pageBackground),
+            ListTile(
+              title: Text(
+                '取消',
+                textAlign: TextAlign.center,
+                style: TextStyle(color: theme.secondaryTextColor, fontSize: 16),
+              ),
+              onTap: () => Navigator.pop(sheetCtx),
+            ),
+          ],
+        ),
+      ),
+    );
+    if (selected == null || selected == _burnDuration || !mounted) return;
+    final previous = _burnDuration;
+    setState(() {
+      _busy = true;
+      _burnDuration = selected;
+    });
+    try {
+      await OpenIM.iMManager.conversationManager.setConversation(
+        widget.conversation.conversationID,
+        ConversationReq(
+          isPrivateChat: _isPrivateChat,
+          burnDuration: selected,
+        ),
+      );
+      widget.onChanged?.call();
+    } catch (e) {
+      debugPrint('ChatSettingsPage._pickBurnDuration failed: $e');
+      if (mounted) {
+        setState(() => _burnDuration = previous);
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+      }
     } finally {
       if (mounted) setState(() => _busy = false);
     }
@@ -932,6 +1100,55 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
               value: _isPrivateChat,
               onChanged: _togglePrivateChat,
             ),
+            if (_isPrivateChat) ...[
+              ColoredBox(
+                color: theme.surfaceColor,
+                child: Divider(
+                  height: 0.5,
+                  thickness: 0.5,
+                  indent: 16,
+                  color: theme.dividerColor,
+                ),
+              ),
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: _pickBurnDuration,
+                  child: SizedBox(
+                    height: 54,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '销毁时间',
+                              style: TextStyle(
+                                color: theme.primaryTextColor,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                          Text(
+                            _formatBurnLabel(_burnDuration),
+                            style: TextStyle(
+                              color: theme.secondaryTextColor,
+                              fontSize: 14,
+                            ),
+                          ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: theme.hintTextColor,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
           ],
           const SizedBox(height: 8),
           Material(

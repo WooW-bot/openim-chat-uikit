@@ -1,4 +1,5 @@
 import 'dart:async';
+import 'dart:convert';
 
 import 'package:flutter/foundation.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
@@ -37,6 +38,21 @@ class ChatController extends ChangeNotifier {
           _updatePeerTyping(data.platformIDs?.isNotEmpty ?? false);
         }
       });
+      _blackAddSub = eventBridge.blackAdded.listen((info) {
+        if (!_disposed && userID != null && info.userID == userID) {
+          peerBlacklisted.value = true;
+        }
+      });
+      _blackDelSub = eventBridge.blackDeleted.listen((info) {
+        if (!_disposed && userID != null && info.userID == userID) {
+          peerBlacklisted.value = false;
+        }
+      });
+      _convChangedSub = eventBridge.conversationsChanged.listen((list) {
+        if (!_disposed && _isSingleChat) {
+          _applyConversationBurnState(list);
+        }
+      });
     }
   }
 
@@ -65,7 +81,31 @@ class ChatController extends ChangeNotifier {
   final ValueNotifier<int> unreadWhileAway = ValueNotifier<int>(0);
   final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
   final ValueNotifier<bool> peerTyping = ValueNotifier<bool>(false);
+  final ValueNotifier<bool> peerBlacklisted = ValueNotifier<bool>(false);
   final ValueNotifier<Message?> jumpTarget = ValueNotifier<Message?>(null);
+  final ValueNotifier<String?> sendErrorNotice = ValueNotifier<String?>(null);
+  final ValueNotifier<int> groupMuteCheckTick = ValueNotifier<int>(0);
+  final ValueNotifier<({bool enabled, int burnDuration})> privateChatState =
+      ValueNotifier<({bool enabled, int burnDuration})>(
+    (enabled: false, burnDuration: 30),
+  );
+  final ValueNotifier<int> burnRemainingTick = ValueNotifier<int>(0);
+
+  final Map<String, int> _burnDeadlinesMs = {};
+  final Set<String> _pendingBurnIncomingIds = {};
+  Timer? _burnTicker;
+
+  /// Returns remaining seconds before [msg] self-destructs, or `null` if it
+  /// is not actively burning.
+  int? remainingBurnSeconds(Message msg) {
+    final id = msg.clientMsgID;
+    if (id == null) return null;
+    final deadline = _burnDeadlinesMs[id];
+    if (deadline == null) return null;
+    final remain = ((deadline - DateTime.now().millisecondsSinceEpoch) / 1000)
+        .ceil();
+    return remain > 0 ? remain : 0;
+  }
 
   /// Requests the attached `ChatPage` to scroll to and highlight [message].
   void requestJumpToMessage(Message message) {
@@ -87,6 +127,9 @@ class ChatController extends ChangeNotifier {
   StreamSubscription<Message>? _deletedSub;
   StreamSubscription<List<ReadReceiptInfo>>? _readReceiptSub;
   StreamSubscription<InputStatusChangedData>? _inputStatusSub;
+  StreamSubscription<BlacklistInfo>? _blackAddSub;
+  StreamSubscription<BlacklistInfo>? _blackDelSub;
+  StreamSubscription<List<ConversationInfo>>? _convChangedSub;
 
   Timer? _typingTimeoutTimer;
   Timer? _typingDebounceTimer;
@@ -155,8 +198,11 @@ class ChatController extends ChangeNotifier {
       final fetched = res.messageList ?? const <Message>[];
       _messages
         ..clear()
-        ..addAll(fetched.reversed);
+        ..addAll(_restoreOrExpireBurnDeadlines(fetched.reversed));
       _hasMore = !(res.isEnd ?? fetched.length < pageSize);
+      if (_isSingleChat) {
+        await _refreshPrivateChatState();
+      }
     } catch (e) {
       if (_disposed) return;
       _error = e;
@@ -616,6 +662,15 @@ class ChatController extends ChangeNotifier {
       if (_disposed) return;
       _error = e;
       draft.status = MessageStatus.failed;
+      final raw = e.toString();
+      final lower = raw.toLowerCase();
+      if (lower.contains('mute') || raw.contains('禁言')) {
+        sendErrorNotice.value = '发送失败：当前处于禁言状态';
+      } else if (lower.contains('black') || raw.contains('黑名单')) {
+        sendErrorNotice.value = '发送失败：对方已拒收或存在黑名单限制';
+      } else {
+        sendErrorNotice.value = '发送失败，请点击感叹号重试';
+      }
       _safeNotify();
     }
   }
@@ -684,6 +739,17 @@ class ChatController extends ChangeNotifier {
   /// Appends a newly received message pushed by the SDK listener.
   void onRecvNewMessage(Message message) {
     if (_disposed || message.contentType == MessageType.typing) return;
+    final ct = message.contentType ?? 0;
+    if (ct == MessageType.groupMutedNotification ||
+        ct == MessageType.groupCancelMutedNotification ||
+        ct == MessageType.groupMemberMutedNotification ||
+        ct == MessageType.groupMemberCancelMutedNotification) {
+      groupMuteCheckTick.value++;
+    }
+    if (ct == MessageType.burnAfterReadingNotification && _isSingleChat) {
+      final applied = _applyBurnNotificationDetail(message);
+      if (!applied) _refreshPrivateChatState();
+    }
     if (!isSelf(message)) {
       _updatePeerTyping(false);
     }
@@ -701,8 +767,15 @@ class ChatController extends ChangeNotifier {
       if (!isSelf(message) && !MessageFormatter.isNotification(message)) {
         if (isNearBottom) {
           markConversationRead();
+          _scheduleBurnIfPrivate(message);
         } else {
           unreadWhileAway.value++;
+          final mid = message.clientMsgID;
+          if (mid != null &&
+              mid.isNotEmpty &&
+              privateChatState.value.enabled) {
+            _pendingBurnIncomingIds.add(mid);
+          }
         }
       }
     }
@@ -732,6 +805,17 @@ class ChatController extends ChangeNotifier {
           conversationID,
           ConversationReq(groupAtType: GroupAtType.atNormal),
         );
+      }
+      if (_pendingBurnIncomingIds.isNotEmpty && !_disposed) {
+        final pending = _pendingBurnIncomingIds.toList();
+        _pendingBurnIncomingIds.clear();
+        for (final id in pending) {
+          final match =
+              _messages.where((m) => m.clientMsgID == id).firstOrNull;
+          if (match != null) {
+            _scheduleBurnIfPrivate(match);
+          }
+        }
       }
     } catch (e) {
       debugPrint('ChatController.markConversationRead failed: $e');
@@ -849,6 +933,7 @@ class ChatController extends ChangeNotifier {
             msg.isRead != true) {
           msg.isRead = true;
           changed = true;
+          _scheduleBurnIfPrivate(msg);
         }
       }
     }
@@ -928,6 +1013,232 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  ({bool isPrivate, int? burnDuration})? _parseBurnDetail(Message message) {
+    final detail = message.notificationElem?.detail?.trim();
+    if (detail == null || detail.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(detail);
+      if (decoded is! Map) return null;
+      final isPrivate = decoded['isPrivate'];
+      if (isPrivate is! bool) return null;
+      final rawDuration = decoded['burnDuration'];
+      final parsedDuration = rawDuration is num
+          ? rawDuration.toInt()
+          : (rawDuration is String ? int.tryParse(rawDuration) : null);
+      return (isPrivate: isPrivate, burnDuration: parsedDuration);
+    } catch (_) {
+      return null;
+    }
+  }
+
+  bool _applyBurnNotificationDetail(Message message) {
+    final parsed = _parseBurnDetail(message);
+    if (parsed == null) return false;
+    final current = privateChatState.value;
+    final nextBurn = (parsed.burnDuration != null && parsed.burnDuration! > 0)
+        ? parsed.burnDuration!
+        : current.burnDuration;
+    privateChatState.value = (
+      enabled: parsed.isPrivate,
+      burnDuration: nextBurn,
+    );
+    return true;
+  }
+
+  Future<void> _refreshPrivateChatState() async {
+    final peer = userID;
+    if (!_isSingleChat || peer == null || peer.isEmpty || _disposed) return;
+    try {
+      final info = await OpenIM.iMManager.conversationManager
+          .getOneConversation(
+        sourceID: peer,
+        sessionType: ConversationType.single,
+      );
+      if (_disposed) return;
+      final next = (
+        enabled: info.isPrivateChat ?? false,
+        burnDuration: (info.burnDuration ?? 0) > 0 ? info.burnDuration! : 30,
+      );
+      privateChatState.value = next;
+      // Walk oldest -> newest so only messages sent inside an active
+      // burn-after-reading interval (or flagged via attachedInfoElem) are
+      // scheduled, matching Telegram Secret Chat semantics.
+      var burnActive = false;
+      var activeDuration = next.burnDuration;
+      for (final msg in _messages.reversed) {
+        if (msg.contentType == MessageType.burnAfterReadingNotification) {
+          final parsed = _parseBurnDetail(msg);
+          if (parsed != null) {
+            burnActive = parsed.isPrivate;
+            if (parsed.burnDuration != null && parsed.burnDuration! > 0) {
+              activeDuration = parsed.burnDuration!;
+            }
+          }
+          continue;
+        }
+        if (MessageFormatter.isNotification(msg)) continue;
+        final isFlaggedPrivate = msg.attachedInfoElem?.isPrivateChat == true;
+        final inActiveInterval = burnActive || isFlaggedPrivate;
+        if (!inActiveInterval) continue;
+        final isViewedIncoming = !isSelf(msg);
+        if (isViewedIncoming || msg.isRead == true) {
+          _scheduleBurnIfPrivate(
+            msg,
+            force: true,
+            durationOverride: activeDuration,
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('ChatController._refreshPrivateChatState failed: $e');
+    }
+  }
+
+  void _applyConversationBurnState(List<ConversationInfo> list) {
+    for (final c in list) {
+      if (c.conversationID != conversationID) continue;
+      final next = (
+        enabled: c.isPrivateChat ?? false,
+        burnDuration: (c.burnDuration ?? 0) > 0 ? c.burnDuration! : 30,
+      );
+      if (next != privateChatState.value) {
+        privateChatState.value = next;
+      }
+      break;
+    }
+  }
+
+  void _scheduleBurnIfPrivate(
+    Message msg, {
+    bool force = false,
+    int? durationOverride,
+  }) {
+    if (_disposed || !_isSingleChat) return;
+    if (MessageFormatter.isNotification(msg)) return;
+    final state = privateChatState.value;
+    if (!force && !state.enabled) return;
+    final id = msg.clientMsgID;
+    if (id == null || id.isEmpty || _burnDeadlinesMs.containsKey(id)) return;
+
+    final durationSec = (msg.attachedInfoElem?.burnDuration ?? 0) > 0
+        ? msg.attachedInfoElem!.burnDuration!
+        : (durationOverride != null && durationOverride > 0
+            ? durationOverride
+            : state.burnDuration);
+    final readTimeMs = msg.attachedInfoElem?.hasReadTime ?? 0;
+    final baseMs = readTimeMs > 0
+        ? readTimeMs
+        : DateTime.now().millisecondsSinceEpoch;
+    final deadlineMs = baseMs + durationSec * 1000;
+    _burnDeadlinesMs[id] = deadlineMs;
+    _persistBurnDeadline(msg, deadlineMs);
+    _ensureBurnTicker();
+    burnRemainingTick.value++;
+    _safeNotify();
+  }
+
+  List<Message> _restoreOrExpireBurnDeadlines(Iterable<Message> items) {
+    final now = DateTime.now().millisecondsSinceEpoch;
+    final kept = <Message>[];
+    for (final msg in items) {
+      final deadline = _readBurnDeadlineFromLocalEx(msg);
+      final id = msg.clientMsgID;
+      if (deadline != null && id != null && id.isNotEmpty) {
+        if (deadline <= now) {
+          OpenIM.iMManager.messageManager
+              .deleteMessageFromLocalStorage(
+                conversationID: conversationID,
+                clientMsgID: id,
+              )
+              .catchError((Object e) {
+            debugPrint('ChatController expired burn delete failed: $e');
+          });
+          continue;
+        }
+        _burnDeadlinesMs[id] = deadline;
+      }
+      kept.add(msg);
+    }
+    _ensureBurnTicker();
+    return kept;
+  }
+
+  int? _readBurnDeadlineFromLocalEx(Message msg) {
+    final raw = msg.localEx;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is Map) {
+        final v = decoded['burnDeadlineMs'];
+        if (v is num) return v.toInt();
+        if (v is String) return int.tryParse(v);
+      }
+    } catch (_) {}
+    return null;
+  }
+
+  void _persistBurnDeadline(Message msg, int deadlineMs) {
+    final id = msg.clientMsgID;
+    if (id == null || id.isEmpty) return;
+    Map<String, dynamic> map = {};
+    final raw = msg.localEx;
+    if (raw != null && raw.isNotEmpty) {
+      try {
+        final decoded = jsonDecode(raw);
+        if (decoded is Map) map = Map<String, dynamic>.from(decoded);
+      } catch (_) {}
+    }
+    map['burnDeadlineMs'] = deadlineMs;
+    final encoded = jsonEncode(map);
+    msg.localEx = encoded;
+    OpenIM.iMManager.messageManager
+        .setMessageLocalEx(
+          conversationID: conversationID,
+          clientMsgID: id,
+          localEx: encoded,
+        )
+        .catchError((Object e) {
+      debugPrint('ChatController._persistBurnDeadline failed: $e');
+    });
+  }
+
+  void _ensureBurnTicker() {
+    if (_burnTicker != null || _burnDeadlinesMs.isEmpty || _disposed) return;
+    _burnTicker = Timer.periodic(const Duration(seconds: 1), (_) {
+      if (_disposed) {
+        _burnTicker?.cancel();
+        _burnTicker = null;
+        return;
+      }
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final expired = <String>[];
+      _burnDeadlinesMs.forEach((id, deadline) {
+        if (deadline <= now) expired.add(id);
+      });
+      for (final id in expired) {
+        _burnDeadlinesMs.remove(id);
+        final idx = _messages.indexWhere((m) => m.clientMsgID == id);
+        if (idx >= 0) {
+          final target = _messages[idx];
+          _removeByClientMsgID(id);
+          OpenIM.iMManager.messageManager
+              .deleteMessageFromLocalStorage(
+                conversationID: conversationID,
+                clientMsgID: target.clientMsgID ?? id,
+              )
+              .catchError((Object e) {
+            debugPrint('ChatController burn delete failed: $e');
+          });
+        }
+      }
+      if (_burnDeadlinesMs.isEmpty) {
+        _burnTicker?.cancel();
+        _burnTicker = null;
+      }
+      burnRemainingTick.value++;
+    });
+  }
+
   void _safeNotify() {
     if (!_disposed) notifyListeners();
   }
@@ -950,13 +1261,24 @@ class ChatController extends ChangeNotifier {
     _deletedSub?.cancel();
     _readReceiptSub?.cancel();
     _inputStatusSub?.cancel();
+    _blackAddSub?.cancel();
+    _blackDelSub?.cancel();
+    _convChangedSub?.cancel();
+    _burnTicker?.cancel();
+    _burnDeadlinesMs.clear();
+    _pendingBurnIncomingIds.clear();
     isSending.dispose();
     scrollToBottomTick.dispose();
     incomingMessageTick.dispose();
     unreadWhileAway.dispose();
     quotingMessage.dispose();
     peerTyping.dispose();
+    peerBlacklisted.dispose();
     jumpTarget.dispose();
+    sendErrorNotice.dispose();
+    groupMuteCheckTick.dispose();
+    privateChatState.dispose();
+    burnRemainingTick.dispose();
     super.dispose();
   }
 }

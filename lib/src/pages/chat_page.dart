@@ -113,11 +113,12 @@ class _ChatPageState extends State<ChatPage> {
   final GlobalKey _highlightKey = GlobalKey();
   bool _selectMode = false;
   bool _mentionSheetOpen = false;
-  bool _peerBlacklisted = false;
   bool _atCheckedAfterLoad = false;
   final List<({String id, bool isAtMe})> _pendingAtQueue = [];
   String? _highlightedMsgId;
   Timer? _highlightTimer;
+  String? _groupMuteReason;
+  Timer? _muteExpireTimer;
 
   String? get _currentAtLabel {
     if (_pendingAtQueue.isEmpty) return null;
@@ -145,11 +146,14 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.incomingMessageTick
         .addListener(_scrollToBottomIfNearEnd);
     widget.controller.jumpTarget.addListener(_handleJumpTarget);
+    widget.controller.sendErrorNotice.addListener(_handleSendErrorNotice);
+    widget.controller.groupMuteCheckTick.addListener(_checkGroupMuteIfNeeded);
     widget.controller.loadInitial().then((_) {
       _checkPendingAtMessage();
       _handleJumpTarget();
     });
     _checkBlacklistIfNeeded();
+    _checkGroupMuteIfNeeded();
   }
 
   Future<void> _checkPendingAtMessage() async {
@@ -325,10 +329,67 @@ class _ChatPageState extends State<ChatPage> {
       final list = await OpenIM.iMManager.friendshipManager.getBlacklist();
       if (!mounted) return;
       final blocked = list.any((b) => b.userID == uid);
-      if (blocked != _peerBlacklisted) {
-        setState(() => _peerBlacklisted = blocked);
+      if (blocked != widget.controller.peerBlacklisted.value) {
+        widget.controller.peerBlacklisted.value = blocked;
       }
     } catch (_) {}
+  }
+
+  void _handleSendErrorNotice() {
+    final msg = widget.controller.sendErrorNotice.value;
+    if (msg == null || !mounted) return;
+    widget.controller.sendErrorNotice.value = null;
+    ScaffoldMessenger.of(context)
+      ..hideCurrentSnackBar()
+      ..showSnackBar(
+        SnackBar(
+          content: Text(msg),
+          duration: const Duration(milliseconds: 2500),
+        ),
+      );
+  }
+
+  Future<void> _checkGroupMuteIfNeeded() async {
+    final gid = widget.controller.groupID;
+    if (gid == null || gid.isEmpty) return;
+    final selfId = OpenIM.iMManager.userID;
+    try {
+      final results = await Future.wait([
+        OpenIM.iMManager.groupManager.getGroupsInfo(groupIDList: [gid]),
+        OpenIM.iMManager.groupManager.getGroupMembersInfo(
+          groupID: gid,
+          userIDList: [selfId],
+        ),
+      ]);
+      if (!mounted) return;
+      final groupInfo = (results[0] as List<GroupInfo>).firstOrNull;
+      final selfMember = (results[1] as List<GroupMembersInfo>).firstOrNull;
+      final now = DateTime.now().millisecondsSinceEpoch;
+      final muteEnd = selfMember?.muteEndTime ?? 0;
+      final roleLevel = selfMember?.roleLevel ?? 20;
+      final isAdminOrOwner = roleLevel == 100 || roleLevel == 60;
+
+      _muteExpireTimer?.cancel();
+      String? reason;
+      if (muteEnd > now) {
+        reason = '你已被禁言';
+        final remainMs = muteEnd - now;
+        if (remainMs < const Duration(hours: 24).inMilliseconds) {
+          _muteExpireTimer = Timer(
+            Duration(milliseconds: remainMs + 500),
+            _checkGroupMuteIfNeeded,
+          );
+        }
+      } else if (groupInfo?.status == GroupStatus.muted && !isAdminOrOwner) {
+        reason = '全员禁言中';
+      }
+
+      if (reason != _groupMuteReason) {
+        setState(() => _groupMuteReason = reason);
+      }
+    } catch (e) {
+      debugPrint('ChatPage._checkGroupMuteIfNeeded failed: $e');
+    }
   }
 
   void _onInputChanged() {
@@ -396,12 +457,16 @@ class _ChatPageState extends State<ChatPage> {
   void dispose() {
     _dismissMenu();
     _highlightTimer?.cancel();
+    _muteExpireTimer?.cancel();
     _inputController.removeListener(_onInputChanged);
     widget.controller.saveDraft(_inputController.text);
     widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
     widget.controller.incomingMessageTick
         .removeListener(_scrollToBottomIfNearEnd);
     widget.controller.jumpTarget.removeListener(_handleJumpTarget);
+    widget.controller.sendErrorNotice.removeListener(_handleSendErrorNotice);
+    widget.controller.groupMuteCheckTick
+        .removeListener(_checkGroupMuteIfNeeded);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _inputController.dispose();
@@ -498,17 +563,61 @@ class _ChatPageState extends State<ChatPage> {
       ),
       body: Column(
         children: [
-          if (_peerBlacklisted)
-            Container(
-              width: double.infinity,
-              color: theme.dangerColor.withValues(alpha: 0.1),
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
-              child: Text(
-                '对方已在你的黑名单中，可能无法接收消息',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: theme.dangerColor, fontSize: 12),
-              ),
-            ),
+          ValueListenableBuilder<bool>(
+            valueListenable: widget.controller.peerBlacklisted,
+            builder: (context, blocked, _) {
+              if (!blocked) return const SizedBox.shrink();
+              return Container(
+                width: double.infinity,
+                color: theme.dangerColor.withValues(alpha: 0.1),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Text(
+                  '对方已在你的黑名单中，可能无法接收消息',
+                  textAlign: TextAlign.center,
+                  style: TextStyle(color: theme.dangerColor, fontSize: 12),
+                ),
+              );
+            },
+          ),
+          ValueListenableBuilder<({bool enabled, int burnDuration})>(
+            valueListenable: widget.controller.privateChatState,
+            builder: (context, burn, _) {
+              if (!burn.enabled) return const SizedBox.shrink();
+              final sec = burn.burnDuration;
+              final label = sec % 86400 == 0
+                  ? '${sec ~/ 86400} 天'
+                  : sec % 3600 == 0
+                      ? '${sec ~/ 3600} 小时'
+                      : sec % 60 == 0
+                          ? '${sec ~/ 60} 分钟'
+                          : '$sec 秒';
+              return Container(
+                width: double.infinity,
+                color: const Color(0xFFFA9D3B).withValues(alpha: 0.12),
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 6),
+                child: Row(
+                  mainAxisAlignment: MainAxisAlignment.center,
+                  children: [
+                    const Icon(
+                      Icons.local_fire_department_rounded,
+                      size: 14,
+                      color: Color(0xFFFA9D3B),
+                    ),
+                    const SizedBox(width: 4),
+                    Text(
+                      '已开启阅后即焚 · 消息已读 $label 后销毁',
+                      style: const TextStyle(
+                        color: Color(0xFFD47B14),
+                        fontSize: 12,
+                      ),
+                    ),
+                  ],
+                ),
+              );
+            },
+          ),
           Expanded(
             child: Stack(
               children: [
@@ -642,6 +751,52 @@ class _ChatPageState extends State<ChatPage> {
                       : bubble;
 
                   Widget anchoredRow = row;
+                  if (!MessageFormatter.isNotification(msg) &&
+                      widget.controller.remainingBurnSeconds(msg) != null) {
+                    anchoredRow = ValueListenableBuilder<int>(
+                      valueListenable: widget.controller.burnRemainingTick,
+                      builder: (context, _, __) {
+                        final remain =
+                            widget.controller.remainingBurnSeconds(msg);
+                        if (remain == null) return row;
+                        final self = widget.controller.isSelf(msg);
+                        return Column(
+                          mainAxisSize: MainAxisSize.min,
+                          crossAxisAlignment: self
+                              ? CrossAxisAlignment.end
+                              : CrossAxisAlignment.start,
+                          children: [
+                            row,
+                            Padding(
+                              padding: EdgeInsets.only(
+                                left: self ? 0 : 64,
+                                right: self ? 64 : 0,
+                                bottom: 2,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  const Icon(
+                                    Icons.local_fire_department_rounded,
+                                    size: 12,
+                                    color: Color(0xFFFA9D3B),
+                                  ),
+                                  const SizedBox(width: 2),
+                                  Text(
+                                    '${remain}s 后销毁',
+                                    style: const TextStyle(
+                                      color: Color(0xFFD47B14),
+                                      fontSize: 10,
+                                    ),
+                                  ),
+                                ],
+                              ),
+                            ),
+                          ],
+                        );
+                      },
+                    );
+                  }
                   if (msgId != null && msgId == _highlightedMsgId) {
                     anchoredRow =
                         KeyedSubtree(key: _highlightKey, child: anchoredRow);
@@ -835,6 +990,32 @@ class _ChatPageState extends State<ChatPage> {
           ),
           if (_selectMode)
             _buildSelectActionBar(theme)
+          else if (_groupMuteReason != null)
+            ColoredBox(
+              color: theme.inputBarBackground,
+              child: Container(
+                decoration: BoxDecoration(
+                  border: Border(
+                    top: BorderSide(color: theme.dividerColor, width: 0.5),
+                  ),
+                ),
+                child: SafeArea(
+                  top: false,
+                  child: SizedBox(
+                    height: 52,
+                    child: Center(
+                      child: Text(
+                        _groupMuteReason!,
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 15,
+                        ),
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            )
           else
             ValueListenableBuilder<bool>(
               valueListenable: widget.controller.isSending,

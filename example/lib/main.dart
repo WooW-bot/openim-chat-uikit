@@ -561,6 +561,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                     nickname: msg.senderNickname,
                     faceURL: msg.senderFaceUrl,
                   ),
+                  groupID: info.groupID,
                 );
               },
               onTapLink: _openExternalUrl,
@@ -570,10 +571,19 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onTapFile: (msg) => _openExternalUrl(msg.fileElem?.sourceUrl),
               onTapVideo: (msg) => _openExternalUrl(msg.videoElem?.videoUrl),
               onMoreTap: () {
+                final freshInfo = _conversationCtrl.conversations
+                        .where((c) => c.conversationID == info.conversationID)
+                        .firstOrNull ??
+                    info;
+                if (info.isSingleChat) {
+                  final burn = chatCtrl.privateChatState.value;
+                  freshInfo.isPrivateChat = burn.enabled;
+                  freshInfo.burnDuration = burn.burnDuration;
+                }
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => ChatSettingsPage(
-                      conversation: info,
+                      conversation: freshInfo,
                       availableFriends: _contactsCtrl.friends,
                       onChanged: _conversationCtrl.load,
                       onCleared: () {
@@ -595,7 +605,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             ),
           ),
         )
-        .then((_) => chatCtrl.dispose());
+        .then((_) {
+          chatCtrl.dispose();
+          _conversationCtrl.load();
+        });
   }
 
   Future<({MeetingInfo meeting, CallCertificate cert})> _callMeetingApi({
@@ -937,11 +950,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     });
   }
 
-  void _openUserProfile(FriendInfo friend) {
+  void _openUserProfile(FriendInfo friend, {String? groupID}) {
     Navigator.of(context).push(
       MaterialPageRoute(
         builder: (_) => UserProfilePage(
           friend: friend,
+          groupID: groupID,
           onSendMessage: () {
             Navigator.of(context).pop();
             _openFriendChat(friend);
