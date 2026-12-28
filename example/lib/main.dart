@@ -1,3 +1,4 @@
+import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
 
@@ -13,7 +14,9 @@ import 'package:openim_chat_uikit_live/openim_chat_uikit_live.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'im_bootstrap.dart';
 import 'login_page.dart';
+import 'session_store.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -29,6 +32,54 @@ Future<void> main() async {
 }
 
 final ValueNotifier<ThemeMode> _themeMode = ValueNotifier(ThemeMode.system);
+final GlobalKey<NavigatorState> _navigatorKey = GlobalKey<NavigatorState>();
+
+bool _handlingInvalidSession = false;
+bool _isOnLoginPage = false;
+
+Widget _buildLoginPage({String? notice}) {
+  _isOnLoginPage = true;
+  return LoginPage(
+    onSessionInvalidated: _handleSessionInvalidated,
+    initialNotice: notice,
+    homeBuilder: (chatApiAddr, chatToken) {
+      _isOnLoginPage = false;
+      return _HomePage(
+        chatApiAddr: chatApiAddr,
+        chatToken: chatToken,
+      );
+    },
+  );
+}
+
+Future<void> _resetToLoginPage({
+  required String reason,
+  String? notice,
+}) async {
+  await SessionStore.clear();
+  try {
+    await OpenIM.iMManager.logout();
+  } catch (e) {
+    debugPrint('[$reason] sdk logout failed: $e');
+  }
+  _navigatorKey.currentState?.pushAndRemoveUntil(
+    MaterialPageRoute(builder: (_) => _buildLoginPage(notice: notice)),
+    (_) => false,
+  );
+}
+
+Future<void> _handleSessionInvalidated() async {
+  if (_handlingInvalidSession || _isOnLoginPage) return;
+  _handlingInvalidSession = true;
+  try {
+    await _resetToLoginPage(
+      reason: 'SessionInvalidated',
+      notice: '登录状态已失效（Token 过期或已在其他设备登录），请重新登录',
+    );
+  } finally {
+    _handlingInvalidSession = false;
+  }
+}
 
 class UIKitExampleApp extends StatelessWidget {
   const UIKitExampleApp({super.key});
@@ -38,6 +89,7 @@ class UIKitExampleApp extends StatelessWidget {
     return ValueListenableBuilder<ThemeMode>(
       valueListenable: _themeMode,
       builder: (_, mode, __) => MaterialApp(
+        navigatorKey: _navigatorKey,
         title: 'OpenIM Chat UIKit',
         themeMode: mode,
         theme: ThemeData(
@@ -50,11 +102,108 @@ class UIKitExampleApp extends StatelessWidget {
           colorSchemeSeed: ChatThemeData.dark.primaryColor,
           extensions: const [ChatThemeData.dark],
         ),
-        home: LoginPage(
-          homeBuilder: (chatApiUrl, chatToken) => _HomePage(
-            chatApiUrl: chatApiUrl,
-            chatToken: chatToken,
+        home: const _AutoLoginGate(),
+      ),
+    );
+  }
+}
+
+class _AutoLoginGate extends StatefulWidget {
+  const _AutoLoginGate();
+
+  @override
+  State<_AutoLoginGate> createState() => _AutoLoginGateState();
+}
+
+class _AutoLoginGateState extends State<_AutoLoginGate> {
+  bool _checking = true;
+
+  @override
+  void initState() {
+    super.initState();
+    _tryRestoreSession();
+  }
+
+  static const _tokenErrorCodes = <int>[
+    SDKErrorCode.tokenHasExpired,
+    SDKErrorCode.tokenInvalid,
+    SDKErrorCode.tokenFormatError,
+    SDKErrorCode.tokenHasNotYetTakenEffect,
+    SDKErrorCode.unknownTokenError,
+    SDKErrorCode.thekickedOutTokenIsInvalid,
+    SDKErrorCode.tokenNotExist,
+  ];
+
+  Future<void> _tryRestoreSession() async {
+    final session = await SessionStore.load();
+    if (session == null) {
+      debugPrint('[AutoLogin] no saved session, showing LoginPage');
+      if (mounted) setState(() => _checking = false);
+      return;
+    }
+
+    try {
+      final dataDir = session.dataDir.isNotEmpty
+          ? session.dataDir
+          : await SessionStore.defaultDataDir();
+      debugPrint(
+        '[AutoLogin] restoring userID=${session.userID} dataDir=$dataDir',
+      );
+      await initAndLoginIM(
+        userID: session.userID,
+        imToken: session.imToken,
+        apiAddr: session.apiAddr,
+        wsAddr: session.wsAddr,
+        dataDir: dataDir,
+        platformID: session.platformID,
+        onSessionInvalidated: _handleSessionInvalidated,
+      );
+
+      debugPrint('[AutoLogin] restored successfully');
+      if (!mounted) return;
+      _isOnLoginPage = false;
+      Navigator.of(context).pushReplacement(
+        MaterialPageRoute(
+          builder: (_) => _HomePage(
+            chatApiAddr: session.chatApiAddr,
+            chatToken: session.chatToken,
           ),
+        ),
+      );
+    } catch (e, st) {
+      final msg = e.toString();
+      final isTokenError = _tokenErrorCodes
+          .any((code) => RegExp('\\b$code\\b').hasMatch(msg));
+      debugPrint(
+        '[AutoLogin] restore failed (isTokenError=$isTokenError): $e\n$st',
+      );
+      // 仅在 Token 失效/被踢时清除本地登录态；网络抖动等临时错误保留会话以便下次重试。
+      if (isTokenError) {
+        await SessionStore.clear();
+      }
+      if (mounted) setState(() => _checking = false);
+    }
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_checking) {
+      return _buildLoginPage();
+    }
+    final theme = ChatThemeData.of(context);
+    return Scaffold(
+      backgroundColor: theme.pageBackground,
+      body: Center(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            CircularProgressIndicator(color: theme.primaryColor),
+            const SizedBox(height: 16),
+            Text(
+              '正在恢复登录...',
+              style: TextStyle(color: theme.secondaryTextColor, fontSize: 14),
+            ),
+          ],
         ),
       ),
     );
@@ -63,18 +212,18 @@ class UIKitExampleApp extends StatelessWidget {
 
 class _HomePage extends StatefulWidget {
   const _HomePage({
-    required this.chatApiUrl,
+    required this.chatApiAddr,
     required this.chatToken,
   });
 
-  final String chatApiUrl;
+  final String chatApiAddr;
   final String chatToken;
 
   @override
   State<_HomePage> createState() => _HomePageState();
 }
 
-class _HomePageState extends State<_HomePage> {
+class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   late final ConversationController _conversationCtrl;
   late final ContactsController _contactsCtrl;
   late final UIKitNotificationHandler _notifier;
@@ -90,6 +239,7 @@ class _HomePageState extends State<_HomePage> {
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _conversationCtrl = ConversationController(
       eventBridge: UIKitEventBridge.instance,
     );
@@ -134,18 +284,23 @@ class _HomePageState extends State<_HomePage> {
     String roomID,
     String userID,
   ) async {
-    final client = HttpClient();
+    final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
-      final uri = Uri.parse('${widget.chatApiUrl}/user/rtc/get_token');
-      final req = await client.postUrl(uri);
+      final uri = Uri.parse('$base/user/rtc/get_token');
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 10));
       req.headers.contentType = ContentType.json;
       req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
       if (widget.chatToken.isNotEmpty) {
         req.headers.set('token', widget.chatToken);
       }
       req.write(jsonEncode({'room': roomID, 'identity': userID}));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
       final decoded = jsonDecode(body) as Map<String, dynamic>;
       if (decoded['errCode'] != 0) {
         throw StateError(
@@ -195,7 +350,32 @@ class _HomePageState extends State<_HomePage> {
   }
 
   @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    if (state == AppLifecycleState.resumed) {
+      unawaited(_handleAppResumed());
+    } else if (state == AppLifecycleState.paused ||
+        state == AppLifecycleState.hidden) {
+      unawaited(
+        OpenIM.iMManager
+            .setAppBackgroundStatus(isBackground: true)
+            .catchError((_) {}),
+      );
+    }
+  }
+
+  Future<void> _handleAppResumed() async {
+    try {
+      await OpenIM.iMManager.setAppBackgroundStatus(isBackground: false);
+      await OpenIM.iMManager.networkStatusChanged();
+    } catch (_) {}
+    if (mounted) {
+      unawaited(_conversationCtrl.load());
+    }
+  }
+
+  @override
   void dispose() {
+    WidgetsBinding.instance.removeObserver(this);
     _notifier.stop();
     _callCtrl.dispose();
     _conversationCtrl.dispose();
@@ -250,15 +430,17 @@ class _HomePageState extends State<_HomePage> {
     final remote = msg.soundElem?.sourceUrl;
     _playingMsgId = id;
     try {
-      if (local != null && local.isNotEmpty && File(local).existsSync()) {
+      if (local != null && local.isNotEmpty && await File(local).exists()) {
         await _player.setFilePath(local);
       } else if (remote != null && remote.isNotEmpty) {
         await _player.setUrl(remote);
       } else {
+        _playingMsgId = null;
         return;
       }
       await _player.play();
     } catch (e) {
+      _playingMsgId = null;
       debugPrint('voice play failed: $e');
     }
   }
@@ -299,6 +481,8 @@ class _HomePageState extends State<_HomePage> {
   }
 
   void _openChat(ConversationInfo info) {
+    final initialUnreadCount = info.unreadCount;
+    final initialGroupAtType = info.groupAtType ?? GroupAtType.atNormal;
     _conversationCtrl.markRead(info.conversationID);
     final chatCtrl = ChatController(
       conversationID: info.conversationID,
@@ -317,6 +501,8 @@ class _HomePageState extends State<_HomePage> {
               controller: chatCtrl,
               title: title,
               initialDraft: info.draftText,
+              initialUnreadCount: initialUnreadCount,
+              initialGroupAtType: initialGroupAtType,
               onPickImages: () async {
                 final picked = await ImagePicker().pickMultiImage(
                   maxWidth: 1920,
@@ -409,19 +595,25 @@ class _HomePageState extends State<_HomePage> {
     required String path,
     required Map<String, dynamic> body,
   }) async {
-    final base = widget.chatApiUrl.trim().replaceAll(RegExp(r'/+$'), '');
+    final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty || widget.chatToken.isEmpty) {
       throw StateError('请使用手机号密码登录以获取 chatToken 后再发起/加入会议');
     }
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
-      final req = await client.postUrl(Uri.parse('$base$path'));
+      final req = await client
+          .postUrl(Uri.parse('$base$path'))
+          .timeout(const Duration(seconds: 10));
       req.headers.contentType = ContentType.json;
       req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
       req.headers.set('token', widget.chatToken);
       req.write(jsonEncode(body));
-      final resp = await req.close();
-      final text = await resp.transform(utf8.decoder).join();
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final text = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
       final json = jsonDecode(text) as Map<String, dynamic>;
       if (json['errCode'] != 0) {
         throw StateError('${json['errMsg'] ?? json['errDlt'] ?? 'meeting api error'}');
@@ -439,19 +631,22 @@ class _HomePageState extends State<_HomePage> {
 
   Future<void> _endMeetingOnServer(String meetingID) async {
     try {
-      final base = widget.chatApiUrl.trim().replaceAll(RegExp(r'/+$'), '');
+      final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
       if (base.isEmpty || widget.chatToken.isEmpty) return;
-      final client = HttpClient();
-      try {
-        final req = await client.postUrl(Uri.parse('$base/meeting/end'));
-        req.headers.contentType = ContentType.json;
-        req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
-        req.headers.set('token', widget.chatToken);
-        req.write(jsonEncode({'meetingID': meetingID}));
-        await req.close();
-      } finally {
-        client.close();
-      }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client
+          .postUrl(Uri.parse('$base/meeting/end'))
+          .timeout(const Duration(seconds: 10));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write(jsonEncode({'meetingID': meetingID}));
+      await req.close().timeout(const Duration(seconds: 10));
+    } finally {
+      client.close();
+    }
     } catch (_) {}
   }
 
@@ -665,7 +860,9 @@ class _HomePageState extends State<_HomePage> {
           ),
         )
         .then((_) {
-      if (meeting.creatorUserID == OpenIM.iMManager.userID) {
+      if (!_isOnLoginPage &&
+          !_handlingInvalidSession &&
+          meeting.creatorUserID == OpenIM.iMManager.userID) {
         _endMeetingOnServer(meeting.meetingID);
       }
       ctrl.dispose();
@@ -784,18 +981,7 @@ class _HomePageState extends State<_HomePage> {
   }
 
   Future<void> _logout() async {
-    await OpenIM.iMManager.logout();
-    if (!mounted) return;
-    Navigator.of(context).pushReplacement(
-      MaterialPageRoute(
-        builder: (_) => LoginPage(
-          homeBuilder: (chatApiUrl, chatToken) => _HomePage(
-            chatApiUrl: chatApiUrl,
-            chatToken: chatToken,
-          ),
-        ),
-      ),
-    );
+    await _resetToLoginPage(reason: 'Logout');
   }
 
   @override
@@ -854,13 +1040,8 @@ class _HomePageState extends State<_HomePage> {
                     onTapMessage: (cid, _) async {
                       final list = _conversationCtrl.conversations
                           .where((c) => c.conversationID == cid);
-                      final info = list.isNotEmpty
-                          ? list.first
-                          : await OpenIM.iMManager.conversationManager
-                              .getOneConversation(
-                              sourceID: cid,
-                              sessionType: ConversationType.single,
-                            );
+                      if (list.isEmpty) return;
+                      final info = list.first;
                       if (!searchCtx.mounted) return;
                       Navigator.of(searchCtx).pop();
                       _openChat(info);

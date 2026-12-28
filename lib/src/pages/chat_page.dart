@@ -1,3 +1,5 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -19,6 +21,8 @@ class ChatPage extends StatefulWidget {
     required this.controller,
     required this.title,
     this.initialDraft,
+    this.initialUnreadCount = 0,
+    this.initialGroupAtType = GroupAtType.atNormal,
     this.showMessageTime = false,
     this.onPickImage,
     this.onPickImages,
@@ -51,6 +55,8 @@ class ChatPage extends StatefulWidget {
   final ChatController controller;
   final String title;
   final String? initialDraft;
+  final int initialUnreadCount;
+  final int initialGroupAtType;
   final bool showMessageTime;
   final Future<String?> Function()? onPickImage;
   final Future<List<String>> Function()? onPickImages;
@@ -102,9 +108,24 @@ class _ChatPageState extends State<ChatPage> {
   final FocusNode _inputFocusNode = FocusNode();
   final List<AtUserInfo> _pendingMentions = [];
   final Set<String> _selectedMsgIds = {};
+  final GlobalKey _nextAtKey = GlobalKey();
+  final GlobalKey _highlightKey = GlobalKey();
   bool _selectMode = false;
   bool _mentionSheetOpen = false;
   bool _peerBlacklisted = false;
+  bool _atCheckedAfterLoad = false;
+  final List<({String id, bool isAtMe})> _pendingAtQueue = [];
+  String? _highlightedMsgId;
+  Timer? _highlightTimer;
+
+  String? get _currentAtLabel {
+    if (_pendingAtQueue.isEmpty) return null;
+    final head = _pendingAtQueue.first;
+    final base = head.isAtMe ? '有人@我' : '@所有人';
+    return _pendingAtQueue.length > 1
+        ? '$base (${_pendingAtQueue.length})'
+        : base;
+  }
 
   @override
   void initState() {
@@ -122,8 +143,125 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.scrollToBottomTick.addListener(_scrollToBottom);
     widget.controller.incomingMessageTick
         .addListener(_scrollToBottomIfNearEnd);
-    widget.controller.loadInitial();
+    widget.controller.loadInitial().then((_) => _checkPendingAtMessage());
     _checkBlacklistIfNeeded();
+  }
+
+  Future<void> _checkPendingAtMessage() async {
+    if (!mounted || _atCheckedAfterLoad) return;
+    _atCheckedAfterLoad = true;
+    final isGroup =
+        widget.controller.groupID != null && widget.controller.groupID!.isNotEmpty;
+    if (!isGroup || widget.initialGroupAtType == GroupAtType.atNormal) return;
+
+    final selfId = OpenIM.iMManager.userID;
+    final atAllTag = OpenIM.iMManager.conversationManager.atAllTag;
+
+    // If unread @ message is outside page 1, load up to 3 extra pages.
+    var extraLoads = 0;
+    while (mounted) {
+      final messages = widget.controller.messages;
+      if (messages.isEmpty) return;
+      final scanCount = widget.initialUnreadCount > 0
+          ? (widget.initialUnreadCount < messages.length
+              ? widget.initialUnreadCount
+              : messages.length)
+          : messages.length;
+
+      final atMeItems = <({String id, bool isAtMe})>[];
+      final atAllItems = <({String id, bool isAtMe})>[];
+      // messages[0] is newest; scan oldest -> newest within unread range.
+      for (var i = scanCount - 1; i >= 0; i--) {
+        final msg = messages[i];
+        if (msg.contentType != MessageType.atText) continue;
+        if (msg.sendID == selfId) continue;
+        final id = msg.clientMsgID;
+        if (id == null || id.isEmpty) continue;
+        final atList = msg.atTextElem?.atUserList ?? const <String>[];
+        if (atList.contains(selfId)) {
+          atMeItems.add((id: id, isAtMe: true));
+        } else if (atList.contains(atAllTag)) {
+          atAllItems.add((id: id, isAtMe: false));
+        }
+      }
+
+      if (atMeItems.isNotEmpty || atAllItems.isNotEmpty) {
+        if (!mounted) return;
+        setState(() {
+          _pendingAtQueue
+            ..clear()
+            ..addAll(atMeItems)
+            ..addAll(atAllItems);
+        });
+        return;
+      }
+
+      final needMore = widget.controller.hasMore &&
+          extraLoads < 3 &&
+          (widget.initialUnreadCount <= 0 ||
+              messages.length < widget.initialUnreadCount);
+      if (!needMore) return;
+      extraLoads++;
+      await widget.controller.loadMore();
+    }
+  }
+
+  Future<void> _jumpToPendingAtMessage() async {
+    if (_pendingAtQueue.isEmpty) return;
+    final target = _pendingAtQueue.first;
+    final currentCtx = _nextAtKey.currentContext;
+    setState(() {
+      _pendingAtQueue.removeAt(0);
+    });
+    await _scrollToMessageId(target.id, existingCtx: currentCtx);
+  }
+
+  Future<void> _scrollToMessageId(
+    String targetId, {
+    BuildContext? existingCtx,
+  }) async {
+    setState(() => _highlightedMsgId = targetId);
+    _startHighlightTimer(targetId);
+
+    if (existingCtx != null) {
+      await Scrollable.ensureVisible(
+        existingCtx,
+        alignment: 0.4,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+
+    final idx = widget.controller.messages
+        .indexWhere((m) => m.clientMsgID == targetId);
+    if (idx < 0 || !_scrollController.hasClients) return;
+    final pos = _scrollController.position;
+    final estimated =
+        (idx * 72.0).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+    _scrollController.jumpTo(estimated);
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (!mounted || _highlightedMsgId != targetId) return;
+      final afterCtx = _highlightKey.currentContext;
+      if (afterCtx != null) {
+        Scrollable.ensureVisible(
+          afterCtx,
+          alignment: 0.4,
+          duration: const Duration(milliseconds: 220),
+          curve: Curves.easeOutCubic,
+        );
+      }
+    });
+  }
+
+  void _startHighlightTimer(String msgId) {
+    _highlightTimer?.cancel();
+    _highlightTimer = Timer(const Duration(milliseconds: 1600), () {
+      if (!mounted) return;
+      setState(() {
+        if (_highlightedMsgId == msgId) _highlightedMsgId = null;
+      });
+    });
   }
 
   Future<void> _checkBlacklistIfNeeded() async {
@@ -194,6 +332,7 @@ class _ChatPageState extends State<ChatPage> {
 
   @override
   void dispose() {
+    _highlightTimer?.cancel();
     _inputController.removeListener(_onInputChanged);
     widget.controller.saveDraft(_inputController.text);
     widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
@@ -334,10 +473,26 @@ class _ChatPageState extends State<ChatPage> {
                       !MessageFormatter.isNotification(msg);
                   final isSelected =
                       isSelectable && _selectedMsgIds.contains(msgId);
+                  final quoteId = msg.quoteElem?.quoteMessage?.clientMsgID;
+                  final quoteRevoked = quoteId != null &&
+                      quoteId.isNotEmpty &&
+                      messages.any((m) =>
+                          m.clientMsgID == quoteId &&
+                          m.contentType ==
+                              MessageType.revokeMessageNotification);
                   final bubble = MessageBubble(
                     key: msgId != null ? ValueKey(msgId) : null,
                     message: msg,
                     isSelf: isSelf,
+                    isHighlighted:
+                        msgId != null && msgId == _highlightedMsgId,
+                    quoteRevoked: quoteRevoked,
+                    onTapQuote: (quoteId != null &&
+                            quoteId.isNotEmpty &&
+                            !quoteRevoked &&
+                            messages.any((m) => m.clientMsgID == quoteId))
+                        ? () => _scrollToMessageId(quoteId)
+                        : null,
                     showSenderName: isGroup && !isSelf,
                     showReadStatus: !isGroup && isSelf,
                     showMessageTime: widget.showMessageTime,
@@ -398,7 +553,19 @@ class _ChatPageState extends State<ChatPage> {
                         )
                       : bubble;
 
-                  if (!showTime) return row;
+                  Widget anchoredRow = row;
+                  if (msgId != null && msgId == _highlightedMsgId) {
+                    anchoredRow =
+                        KeyedSubtree(key: _highlightKey, child: anchoredRow);
+                  }
+                  if (msgId != null &&
+                      _pendingAtQueue.isNotEmpty &&
+                      msgId == _pendingAtQueue.first.id) {
+                    anchoredRow =
+                        KeyedSubtree(key: _nextAtKey, child: anchoredRow);
+                  }
+
+                  if (!showTime) return anchoredRow;
                   return Column(
                     mainAxisSize: MainAxisSize.min,
                     children: [
@@ -415,7 +582,7 @@ class _ChatPageState extends State<ChatPage> {
                           ),
                         ),
                       ),
-                      row,
+                      anchoredRow,
                     ],
                   );
                 }
@@ -435,6 +602,13 @@ class _ChatPageState extends State<ChatPage> {
                         delegate: SliverChildBuilderDelegate(
                           (context, index) => buildMessageItem(split - 1 - index),
                           childCount: split,
+                          findChildIndexCallback: (key) {
+                            if (key is! ValueKey<String>) return null;
+                            final msgIdx = messages
+                                .indexWhere((m) => m.clientMsgID == key.value);
+                            if (msgIdx < 0 || msgIdx >= split) return null;
+                            return split - 1 - msgIdx;
+                          },
                         ),
                       ),
                     ),
@@ -461,6 +635,13 @@ class _ChatPageState extends State<ChatPage> {
                             }
                             return buildMessageItem(msgIndex);
                           },
+                          findChildIndexCallback: (key) {
+                            if (key is! ValueKey<String>) return null;
+                            final msgIdx = messages
+                                .indexWhere((m) => m.clientMsgID == key.value);
+                            if (msgIdx < split) return null;
+                            return msgIdx - split;
+                          },
                           childCount: olderCount,
                         ),
                       ),
@@ -473,45 +654,92 @@ class _ChatPageState extends State<ChatPage> {
                 Positioned(
                   right: 12,
                   bottom: 12,
-                  child: ValueListenableBuilder<int>(
-                    valueListenable: widget.controller.unreadWhileAway,
-                    builder: (context, count, _) {
-                      if (count <= 0) return const SizedBox.shrink();
-                      return Material(
-                        color: theme.surfaceColor,
-                        elevation: 2,
-                        borderRadius: BorderRadius.circular(18),
-                        child: InkWell(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.end,
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (_currentAtLabel != null) ...[
+                        Material(
+                          color: theme.surfaceColor,
+                          elevation: 2,
                           borderRadius: BorderRadius.circular(18),
-                          onTap: _scrollToBottom,
-                          child: Padding(
-                            padding: const EdgeInsets.symmetric(
-                              horizontal: 12,
-                              vertical: 7,
-                            ),
-                            child: Row(
-                              mainAxisSize: MainAxisSize.min,
-                              children: [
-                                Icon(
-                                  Icons.arrow_downward_rounded,
-                                  size: 14,
-                                  color: theme.primaryColor,
-                                ),
-                                const SizedBox(width: 4),
-                                Text(
-                                  '$count 条新消息',
-                                  style: TextStyle(
-                                    color: theme.primaryColor,
-                                    fontSize: 13,
-                                    fontWeight: FontWeight.w500,
+                          child: InkWell(
+                            borderRadius: BorderRadius.circular(18),
+                            onTap: _jumpToPendingAtMessage,
+                            child: Padding(
+                              padding: const EdgeInsets.symmetric(
+                                horizontal: 12,
+                                vertical: 7,
+                              ),
+                              child: Row(
+                                mainAxisSize: MainAxisSize.min,
+                                children: [
+                                  Icon(
+                                    Icons.arrow_upward_rounded,
+                                    size: 14,
+                                    color: _pendingAtQueue.first.isAtMe
+                                        ? theme.dangerColor
+                                        : theme.primaryColor,
                                   ),
-                                ),
-                              ],
+                                  const SizedBox(width: 4),
+                                  Text(
+                                    _currentAtLabel!,
+                                    style: TextStyle(
+                                      color: _pendingAtQueue.first.isAtMe
+                                          ? theme.dangerColor
+                                          : theme.primaryColor,
+                                      fontSize: 13,
+                                      fontWeight: FontWeight.w500,
+                                    ),
+                                  ),
+                                ],
+                              ),
                             ),
                           ),
                         ),
-                      );
-                    },
+                        const SizedBox(height: 8),
+                      ],
+                      ValueListenableBuilder<int>(
+                        valueListenable: widget.controller.unreadWhileAway,
+                        builder: (context, count, _) {
+                          if (count <= 0) return const SizedBox.shrink();
+                          return Material(
+                            color: theme.surfaceColor,
+                            elevation: 2,
+                            borderRadius: BorderRadius.circular(18),
+                            child: InkWell(
+                              borderRadius: BorderRadius.circular(18),
+                              onTap: _scrollToBottom,
+                              child: Padding(
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 12,
+                                  vertical: 7,
+                                ),
+                                child: Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: [
+                                    Icon(
+                                      Icons.arrow_downward_rounded,
+                                      size: 14,
+                                      color: theme.primaryColor,
+                                    ),
+                                    const SizedBox(width: 4),
+                                    Text(
+                                      '$count 条新消息',
+                                      style: TextStyle(
+                                        color: theme.primaryColor,
+                                        fontSize: 13,
+                                        fontWeight: FontWeight.w500,
+                                      ),
+                                    ),
+                                  ],
+                                ),
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                    ],
                   ),
                 ),
               ],

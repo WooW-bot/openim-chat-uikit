@@ -17,6 +17,7 @@ class MessageBubble extends StatelessWidget {
     super.key,
     required this.message,
     required this.isSelf,
+    this.isHighlighted = false,
     this.showSenderName = false,
     this.showReadStatus = false,
     this.showMessageTime = false,
@@ -26,11 +27,14 @@ class MessageBubble extends StatelessWidget {
     this.onReEdit,
     this.onTapAvatar,
     this.onTapLink,
+    this.onTapQuote,
+    this.quoteRevoked = false,
     this.customMessageBuilder,
   });
 
   final Message message;
   final bool isSelf;
+  final bool isHighlighted;
   final bool showSenderName;
   final bool showReadStatus;
   final bool showMessageTime;
@@ -40,6 +44,8 @@ class MessageBubble extends StatelessWidget {
   final VoidCallback? onReEdit;
   final VoidCallback? onTapAvatar;
   final ValueChanged<String>? onTapLink;
+  final VoidCallback? onTapQuote;
+  final bool quoteRevoked;
   final Widget? Function(BuildContext context, Message message, bool isSelf)?
       customMessageBuilder;
 
@@ -169,7 +175,11 @@ class MessageBubble extends StatelessWidget {
 
     final statusIndicator = isSelf ? _buildStatus(theme) : null;
 
-    return Padding(
+    return AnimatedContainer(
+      duration: const Duration(milliseconds: 280),
+      color: isHighlighted
+          ? theme.primaryColor.withValues(alpha: 0.14)
+          : Colors.transparent,
       padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
       child: Row(
         mainAxisAlignment:
@@ -396,12 +406,33 @@ class MessageBubble extends StatelessWidget {
     final text = message.quoteElem?.text ?? '';
     if (text.trim().isEmpty) return null;
     final quoted = message.quoteElem?.quoteMessage;
+    final isRevoked = quoteRevoked ||
+        quoted?.contentType == MessageType.revokeMessageNotification;
     final quotedNick = quoted?.senderNickname?.trim() ?? '';
-    final quotedBody = quoted != null ? MessageFormatter.bubbleText(quoted) : '';
+    final quotedBody = isRevoked
+        ? '[原消息已撤回]'
+        : (quoted != null ? MessageFormatter.bubbleText(quoted) : '');
     final quoteLabel = [
       if (quotedNick.isNotEmpty) quotedNick,
       if (quotedBody.isNotEmpty) quotedBody,
     ].join('：');
+
+    final previewBox = Container(
+      padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
+      decoration: BoxDecoration(
+        color: theme.dividerColor.withValues(alpha: 0.65),
+        borderRadius: BorderRadius.circular(4),
+      ),
+      child: Text(
+        quoteLabel,
+        maxLines: 2,
+        overflow: TextOverflow.ellipsis,
+        style: TextStyle(
+          color: theme.secondaryTextColor,
+          fontSize: 12,
+        ),
+      ),
+    );
 
     return Column(
       mainAxisSize: MainAxisSize.min,
@@ -416,22 +447,9 @@ class MessageBubble extends StatelessWidget {
               left: isSelf ? 0 : 6,
               right: isSelf ? 6 : 0,
             ),
-            child: Container(
-              padding: const EdgeInsets.symmetric(horizontal: 8, vertical: 4),
-              decoration: BoxDecoration(
-                color: theme.dividerColor.withValues(alpha: 0.65),
-                borderRadius: BorderRadius.circular(4),
-              ),
-              child: Text(
-                quoteLabel,
-                maxLines: 2,
-                overflow: TextOverflow.ellipsis,
-                style: TextStyle(
-                  color: theme.secondaryTextColor,
-                  fontSize: 12,
-                ),
-              ),
-            ),
+            child: (!isRevoked && onTapQuote != null)
+                ? GestureDetector(onTap: onTapQuote, child: previewBox)
+                : previewBox,
           ),
         ],
       ],
@@ -946,7 +964,7 @@ class MessageBubble extends StatelessWidget {
   }
 
   static final RegExp _urlRegex = RegExp(
-    r'https?://[^\s<>]+',
+    r'''https?://[^\s<>()\[\]{}"'，。；！？、）】]+''',
     caseSensitive: false,
   );
 
@@ -956,37 +974,94 @@ class MessageBubble extends StatelessWidget {
       fontSize: 15,
       height: 1.35,
     );
-    if (onTapLink == null || !_urlRegex.hasMatch(text)) {
+    final mentionMap = _buildMentionMap();
+    final lowerText = text.toLowerCase();
+    final hasUrls = onTapLink != null && _urlRegex.hasMatch(text);
+    final hasMentions =
+        mentionMap.isNotEmpty && mentionMap.keys.any(lowerText.contains);
+    if (!hasUrls && !hasMentions) {
       return _tailedBubble(theme, Text(text, style: baseStyle));
     }
 
-    final spans = <InlineSpan>[];
+    final patternParts = <String>[
+      if (hasUrls) _urlRegex.pattern,
+      if (hasMentions)
+        ...((mentionMap.keys.toList()
+              ..sort((a, b) => b.length.compareTo(a.length)))
+            .map(RegExp.escape)),
+    ];
+    final combined = RegExp(patternParts.join('|'), caseSensitive: false);
+
+    final segments = <({String text, TextStyle? style, String? url})>[];
     var cursor = 0;
-    for (final match in _urlRegex.allMatches(text)) {
+    for (final match in combined.allMatches(text)) {
       if (match.start > cursor) {
-        spans.add(TextSpan(text: text.substring(cursor, match.start)));
+        segments.add((
+          text: text.substring(cursor, match.start),
+          style: null,
+          url: null,
+        ));
       }
-      final url = match.group(0)!;
-      spans.add(
-        TextSpan(
-          text: url,
+      final token = match.group(0)!;
+      final mentionIsMe = hasMentions ? mentionMap[token.toLowerCase()] : null;
+      if (mentionIsMe != null) {
+        segments.add((
+          text: token,
+          style: baseStyle.copyWith(
+            color: mentionIsMe
+                ? (isSelf ? const Color(0xFF0A4D2A) : theme.dangerColor)
+                : const Color(0xFF576B95),
+            fontWeight: mentionIsMe ? FontWeight.w600 : FontWeight.w500,
+          ),
+          url: null,
+        ));
+      } else if (hasUrls && _urlRegex.hasMatch(token)) {
+        segments.add((
+          text: token,
           style: baseStyle.copyWith(
             color: const Color(0xFF576B95),
             decoration: TextDecoration.underline,
             decorationColor: const Color(0xFF576B95),
           ),
-          recognizer: TapGestureRecognizer()..onTap = () => onTapLink!(url),
-        ),
-      );
+          url: token,
+        ));
+      } else {
+        segments.add((text: token, style: null, url: null));
+      }
       cursor = match.end;
     }
     if (cursor < text.length) {
-      spans.add(TextSpan(text: text.substring(cursor)));
+      segments.add((text: text.substring(cursor), style: null, url: null));
     }
     return _tailedBubble(
       theme,
-      Text.rich(TextSpan(style: baseStyle, children: spans)),
+      _LinkableRichText(
+        baseStyle: baseStyle,
+        segments: segments,
+        onTapLink: onTapLink,
+      ),
     );
+  }
+
+  Map<String, bool> _buildMentionMap() {
+    if (message.contentType != MessageType.atText) return const {};
+    final selfId = OpenIM.iMManager.userID;
+    final map = <String, bool>{};
+    final atUsers = message.atTextElem?.atUsersInfo ?? const [];
+    for (final u in atUsers) {
+      final uid = u.atUserID;
+      final nick = u.groupNickname?.trim();
+      if (nick != null && nick.isNotEmpty) {
+        map['@$nick'.toLowerCase()] = uid == selfId;
+      } else if (uid != null && uid.isNotEmpty) {
+        map['@$uid'.toLowerCase()] = uid == selfId;
+      }
+    }
+    final atList = message.atTextElem?.atUserList ?? const [];
+    if (atList.contains(OpenIM.iMManager.conversationManager.atAllTag)) {
+      map['@所有人'] = false;
+    }
+    return map;
   }
 
   Widget _tailedBubble(ChatThemeData theme, Widget child) {
@@ -1079,5 +1154,86 @@ class _BubbleTailPainter extends CustomPainter {
   @override
   bool shouldRepaint(covariant _BubbleTailPainter oldDelegate) {
     return oldDelegate.color != color || oldDelegate.isSelf != isSelf;
+  }
+}
+
+class _LinkableRichText extends StatefulWidget {
+  const _LinkableRichText({
+    required this.baseStyle,
+    required this.segments,
+    this.onTapLink,
+  });
+
+  final TextStyle baseStyle;
+  final List<({String text, TextStyle? style, String? url})> segments;
+  final ValueChanged<String>? onTapLink;
+
+  @override
+  State<_LinkableRichText> createState() => _LinkableRichTextState();
+}
+
+class _LinkableRichTextState extends State<_LinkableRichText> {
+  final List<TapGestureRecognizer> _recognizers = [];
+
+  @override
+  void initState() {
+    super.initState();
+    _rebuildRecognizers();
+  }
+
+  @override
+  void didUpdateWidget(covariant _LinkableRichText oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.segments != widget.segments ||
+        oldWidget.onTapLink != widget.onTapLink) {
+      _disposeRecognizers();
+      _rebuildRecognizers();
+    }
+  }
+
+  void _rebuildRecognizers() {
+    for (final seg in widget.segments) {
+      final url = seg.url;
+      if (url != null && widget.onTapLink != null) {
+        _recognizers.add(
+          TapGestureRecognizer()..onTap = () => widget.onTapLink!(url),
+        );
+      }
+    }
+  }
+
+  void _disposeRecognizers() {
+    for (final r in _recognizers) {
+      r.dispose();
+    }
+    _recognizers.clear();
+  }
+
+  @override
+  void dispose() {
+    _disposeRecognizers();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    var recIdx = 0;
+    final children = <InlineSpan>[];
+    for (final seg in widget.segments) {
+      TapGestureRecognizer? recognizer;
+      if (seg.url != null &&
+          widget.onTapLink != null &&
+          recIdx < _recognizers.length) {
+        recognizer = _recognizers[recIdx++];
+      }
+      children.add(
+        TextSpan(
+          text: seg.text,
+          style: seg.style,
+          recognizer: recognizer,
+        ),
+      );
+    }
+    return Text.rich(TextSpan(style: widget.baseStyle, children: children));
   }
 }

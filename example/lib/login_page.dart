@@ -4,15 +4,24 @@ import 'dart:io';
 import 'package:crypto/crypto.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
-import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
-typedef OnLoginSuccess = Widget Function(String chatApiUrl, String chatToken);
+import 'im_bootstrap.dart';
+import 'session_store.dart';
+
+typedef HomePageBuilder = Widget Function(String chatApiAddr, String chatToken);
 
 class LoginPage extends StatefulWidget {
-  const LoginPage({super.key, required this.homeBuilder});
+  const LoginPage({
+    super.key,
+    required this.homeBuilder,
+    this.onSessionInvalidated,
+    this.initialNotice,
+  });
 
-  final OnLoginSuccess homeBuilder;
+  final HomePageBuilder homeBuilder;
+  final VoidCallback? onSessionInvalidated;
+  final String? initialNotice;
 
   @override
   State<LoginPage> createState() => _LoginPageState();
@@ -26,11 +35,12 @@ class _LoginPageState extends State<LoginPage>
   final _chatApiCtrl = TextEditingController(text: 'http://192.168.1.242:10008');
   final _apiCtrl = TextEditingController(text: 'http://192.168.1.242:10002');
   final _wsCtrl = TextEditingController(text: 'ws://192.168.1.242:10001');
-  final _dataDirCtrl = TextEditingController(text: Directory.systemTemp.path);
+  final _dataDirCtrl = TextEditingController();
 
   // 账号输入
   String _areaCode = '+86';
   final _phoneCtrl = TextEditingController();
+  final _emailCtrl = TextEditingController();
   final _passwordCtrl = TextEditingController();
   final _userIdCtrl = TextEditingController();
   final _tokenCtrl = TextEditingController();
@@ -39,14 +49,19 @@ class _LoginPageState extends State<LoginPage>
   bool _loading = false;
   String? _error;
 
-  static const _areaCodes = ['+86', '+852', '+853', '+886', '+1', '+44', '+81'];
+  static const _areaCodes = ['+86', '+852', '+853', '+886', '+855', '+1', '+44', '+81'];
 
-  bool get _isPasswordTab => _tabCtrl.index == 0;
+  bool get _isPhoneTab => _tabCtrl.index == 0;
+  bool get _isEmailTab => _tabCtrl.index == 1;
 
   bool get _canSubmit {
     if (_loading) return false;
-    if (_isPasswordTab) {
+    if (_isPhoneTab) {
       return _phoneCtrl.text.trim().isNotEmpty &&
+          _passwordCtrl.text.isNotEmpty;
+    }
+    if (_isEmailTab) {
+      return _emailCtrl.text.trim().isNotEmpty &&
           _passwordCtrl.text.isNotEmpty;
     }
     return _userIdCtrl.text.trim().isNotEmpty &&
@@ -56,14 +71,45 @@ class _LoginPageState extends State<LoginPage>
   @override
   void initState() {
     super.initState();
-    _tabCtrl = TabController(length: 2, vsync: this);
+    _error = widget.initialNotice;
+    _tabCtrl = TabController(length: 3, vsync: this);
     _tabCtrl.addListener(() {
       if (!_tabCtrl.indexIsChanging) {
         setState(() => _error = null);
       }
     });
-    for (final c in [_phoneCtrl, _passwordCtrl, _userIdCtrl, _tokenCtrl]) {
+    for (final c in [
+      _chatApiCtrl,
+      _phoneCtrl,
+      _emailCtrl,
+      _passwordCtrl,
+      _userIdCtrl,
+      _tokenCtrl,
+    ]) {
       c.addListener(() => setState(() {}));
+    }
+    _initDefaultDataDir();
+  }
+
+  Future<void> _initDefaultDataDir() async {
+    try {
+      final saved = await SessionStore.loadServerConfig();
+      if (mounted) {
+        if (saved.chatApiAddr.isNotEmpty) _chatApiCtrl.text = saved.chatApiAddr;
+        if (saved.apiAddr.isNotEmpty) _apiCtrl.text = saved.apiAddr;
+        if (saved.wsAddr.isNotEmpty) _wsCtrl.text = saved.wsAddr;
+        if (saved.dataDir.isNotEmpty && _dataDirCtrl.text.trim().isEmpty) {
+          _dataDirCtrl.text = saved.dataDir;
+        }
+      }
+      if (_dataDirCtrl.text.trim().isEmpty) {
+        final dir = await SessionStore.defaultDataDir();
+        if (mounted && _dataDirCtrl.text.trim().isEmpty) {
+          _dataDirCtrl.text = dir;
+        }
+      }
+    } catch (e) {
+      debugPrint('[LoginPage] resolve server/dataDir failed: $e');
     }
   }
 
@@ -75,43 +121,45 @@ class _LoginPageState extends State<LoginPage>
     _wsCtrl.dispose();
     _dataDirCtrl.dispose();
     _phoneCtrl.dispose();
+    _emailCtrl.dispose();
     _passwordCtrl.dispose();
     _userIdCtrl.dispose();
     _tokenCtrl.dispose();
     super.dispose();
   }
 
-  int _resolvePlatformID() {
-    if (Platform.isIOS) return IMPlatform.ios;
-    if (Platform.isAndroid) return IMPlatform.android;
-    if (Platform.isMacOS) return IMPlatform.xos;
-    if (Platform.isWindows) return IMPlatform.windows;
-    if (Platform.isLinux) return IMPlatform.linux;
-    return IMPlatform.web;
-  }
-
   Future<({String userID, String imToken, String chatToken})> _chatLogin({
     required String chatApiAddr,
-    required String areaCode,
-    required String phoneNumber,
+    String areaCode = '',
+    String phoneNumber = '',
+    String email = '',
     required String password,
     required int platformID,
   }) async {
-    final client = HttpClient();
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
     try {
       final uri = Uri.parse('$chatApiAddr/account/login');
-      final req = await client.postUrl(uri);
+      final req = await client.postUrl(uri).timeout(const Duration(seconds: 10));
       req.headers.contentType = ContentType.json;
       req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
       final passwordMd5 = md5.convert(utf8.encode(password)).toString();
-      req.write(jsonEncode({
-        'areaCode': areaCode,
-        'phoneNumber': phoneNumber,
+      final payload = <String, dynamic>{
         'password': passwordMd5,
         'platform': platformID,
-      }));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
+      };
+      if (email.isNotEmpty) {
+        payload['email'] = email;
+      } else {
+        payload['areaCode'] = areaCode;
+        payload['phoneNumber'] = phoneNumber;
+      }
+      req.write(jsonEncode(payload));
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final body = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
       final decoded = jsonDecode(body) as Map<String, dynamic>;
       if (decoded['errCode'] != 0) {
         throw StateError(
@@ -135,8 +183,8 @@ class _LoginPageState extends State<LoginPage>
     final chatApiAddr = _chatApiCtrl.text.trim();
     final apiAddr = _apiCtrl.text.trim();
     final wsAddr = _wsCtrl.text.trim();
-    final dataDir = _dataDirCtrl.text.trim();
-    final platformID = _resolvePlatformID();
+    final rawDataDir = _dataDirCtrl.text.trim();
+    final platformID = resolveIMPlatformID();
 
     setState(() {
       _loading = true;
@@ -144,24 +192,35 @@ class _LoginPageState extends State<LoginPage>
     });
 
     try {
+      final dataDir = rawDataDir.isNotEmpty
+          ? rawDataDir
+          : await SessionStore.defaultDataDir();
+      if (mounted && _dataDirCtrl.text.trim().isEmpty) {
+        _dataDirCtrl.text = dataDir;
+      }
       String userID;
       String imToken;
       String chatToken = '';
 
-      if (_isPasswordTab) {
-        final phone = _phoneCtrl.text.trim();
+      if (_isPhoneTab || _isEmailTab) {
         final password = _passwordCtrl.text;
-        if (chatApiAddr.isEmpty || phone.isEmpty || password.isEmpty) {
+        final phone = _phoneCtrl.text.trim();
+        final email = _emailCtrl.text.trim();
+        if (chatApiAddr.isEmpty ||
+            password.isEmpty ||
+            (_isPhoneTab && phone.isEmpty) ||
+            (_isEmailTab && email.isEmpty)) {
           setState(() {
-            _error = '请填写手机号和密码';
+            _error = _isEmailTab ? '请填写邮箱和密码' : '请填写手机号和密码';
             _loading = false;
           });
           return;
         }
         final cert = await _chatLogin(
           chatApiAddr: chatApiAddr,
-          areaCode: _areaCode,
-          phoneNumber: phone,
+          areaCode: _isPhoneTab ? _areaCode : '',
+          phoneNumber: _isPhoneTab ? phone : '',
+          email: _isEmailTab ? email : '',
           password: password,
           platformID: platformID,
         );
@@ -180,18 +239,27 @@ class _LoginPageState extends State<LoginPage>
         }
       }
 
-      await OpenIM.iMManager.initSDK(
-        platformID: platformID,
+      await initAndLoginIM(
+        userID: userID,
+        imToken: imToken,
         apiAddr: apiAddr,
         wsAddr: wsAddr,
         dataDir: dataDir,
-        listener: OnConnectListener(),
+        platformID: platformID,
+        onSessionInvalidated: widget.onSessionInvalidated,
       );
-      await UIKitEventBridge.instance.install();
-      await OpenIM.iMManager.login(
-        userID: userID,
-        token: imToken,
-        checkLoginStatus: false,
+
+      await SessionStore.save(
+        SessionData(
+          userID: userID,
+          imToken: imToken,
+          chatToken: chatToken,
+          chatApiAddr: chatApiAddr,
+          apiAddr: apiAddr,
+          wsAddr: wsAddr,
+          dataDir: dataDir,
+          platformID: platformID,
+        ),
       );
 
       if (!mounted) return;
@@ -405,13 +473,24 @@ class _LoginPageState extends State<LoginPage>
                                 WidgetStateProperty.all(Colors.transparent),
                             tabs: const [
                               Tab(text: '手机号登录'),
+                              Tab(text: '邮箱登录'),
                               Tab(text: 'IM Token'),
                             ],
                           ),
                         ),
                         const SizedBox(height: 20),
-                        if (_isPasswordTab) ...[
+                        if (_isPhoneTab) ...[
                           _buildPhoneInput(theme),
+                          const SizedBox(height: 16),
+                          _buildPasswordInput(theme),
+                        ] else if (_isEmailTab) ...[
+                          _buildSimpleInput(
+                            theme: theme,
+                            controller: _emailCtrl,
+                            hintText: '请输入邮箱',
+                            prefixIcon: Icons.email_outlined,
+                            keyboardType: TextInputType.emailAddress,
+                          ),
                           const SizedBox(height: 16),
                           _buildPasswordInput(theme),
                         ] else ...[
@@ -613,6 +692,7 @@ class _LoginPageState extends State<LoginPage>
     required TextEditingController controller,
     required String hintText,
     required IconData prefixIcon,
+    TextInputType? keyboardType,
     int maxLines = 1,
   }) {
     return Container(
@@ -623,6 +703,7 @@ class _LoginPageState extends State<LoginPage>
       ),
       child: TextField(
         controller: controller,
+        keyboardType: keyboardType,
         maxLines: maxLines,
         style: TextStyle(fontSize: 15, color: theme.primaryTextColor),
         decoration: InputDecoration(

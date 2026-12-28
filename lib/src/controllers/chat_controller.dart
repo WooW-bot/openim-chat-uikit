@@ -689,11 +689,17 @@ class ChatController extends ChangeNotifier {
     markConversationRead();
   }
 
-  /// Marks this conversation as read on the SDK/server.
+  /// Marks this conversation as read on the SDK/server and clears group @ flags.
   Future<void> markConversationRead() async {
     try {
       await OpenIM.iMManager.conversationManager
           .markConversationMessageAsRead(conversationID: conversationID);
+      if (groupID != null && groupID!.isNotEmpty) {
+        await OpenIM.iMManager.conversationManager.setConversation(
+          conversationID,
+          ConversationReq(groupAtType: GroupAtType.atNormal),
+        );
+      }
     } catch (e) {
       debugPrint('ChatController.markConversationRead failed: $e');
     }
@@ -823,7 +829,7 @@ class ChatController extends ChangeNotifier {
       if (isSelf(msg)) {
         final originalText = switch (msg.contentType) {
           MessageType.text => msg.textElem?.content,
-          MessageType.atText => msg.atTextElem?.text,
+          MessageType.atText => MessageFormatter.formatAtText(msg),
           MessageType.quote => msg.quoteElem?.text,
           _ => null,
         };

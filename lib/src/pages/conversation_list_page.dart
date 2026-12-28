@@ -614,24 +614,27 @@ class _ConversationTile extends StatelessWidget {
     if (hasDraft) {
       highlightPrefix = '[草稿] ';
     } else if (info.isGroupChat && info.unreadCount > 0) {
-      final atType = info.groupAtType ?? 0;
+      final atType = info.groupAtType ?? GroupAtType.atNormal;
       if (atType == GroupAtType.atMe || atType == GroupAtType.atAllAtMe) {
         highlightPrefix = '[有人@我] ';
       } else if (atType == GroupAtType.atAll) {
         highlightPrefix = '[@所有人] ';
-      } else if (info.latestMsg?.contentType == MessageType.atText) {
-        final atList = info.latestMsg?.atTextElem?.atUserList ?? const [];
-        final selfId = OpenIM.iMManager.userID;
-        if (atList.contains(selfId)) {
-          highlightPrefix = '[有人@我] ';
-        } else if (atList
-            .contains(OpenIM.iMManager.conversationManager.atAllTag)) {
-          highlightPrefix = '[@所有人] ';
-        }
       }
     }
     final displayBody =
         hasDraft && preview.startsWith('[草稿] ') ? preview.substring(5) : preview;
+    final mutedPrefix = (!hasDraft && isMuted && info.unreadCount > 0)
+        ? '[${info.unreadCount > 99 ? '99+' : info.unreadCount}条] '
+        : '';
+    final latestMsg = info.latestMsg;
+    final isSelfLatest = !hasDraft &&
+        latestMsg != null &&
+        latestMsg.sendID != null &&
+        latestMsg.sendID == OpenIM.iMManager.userID;
+    final latestStatus = isSelfLatest ? latestMsg.status : null;
+    final displayTime = (hasDraft && (info.draftTextTime ?? 0) > (info.latestMsgSendTime ?? 0))
+        ? info.draftTextTime
+        : info.latestMsgSendTime;
 
     return Material(
       color: isPinned ? theme.pageBackground : theme.surfaceColor,
@@ -685,7 +688,7 @@ class _ConversationTile extends StatelessWidget {
                           ),
                           const SizedBox(width: 8),
                           Text(
-                            MessageFormatter.formatTime(info.latestMsgSendTime),
+                            MessageFormatter.formatTime(displayTime),
                             style: TextStyle(
                               color: theme.hintTextColor,
                               fontSize: 11,
@@ -697,18 +700,48 @@ class _ConversationTile extends StatelessWidget {
                         const SizedBox(height: 5),
                         Row(
                           children: [
+                            if (latestStatus == MessageStatus.failed)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: Icon(
+                                  Icons.error,
+                                  size: 14,
+                                  color: theme.dangerColor,
+                                ),
+                              )
+                            else if (latestStatus == MessageStatus.sending)
+                              Padding(
+                                padding: const EdgeInsets.only(right: 4),
+                                child: SizedBox(
+                                  width: 11,
+                                  height: 11,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 1.6,
+                                    color: theme.secondaryTextColor,
+                                  ),
+                                ),
+                              ),
                             Expanded(
-                              child: highlightPrefix != null
+                              child: (highlightPrefix != null || mutedPrefix.isNotEmpty)
                                   ? Text.rich(
                                       TextSpan(
                                         children: [
-                                          TextSpan(
-                                            text: highlightPrefix,
-                                            style: TextStyle(
-                                              color: theme.dangerColor,
-                                              fontSize: 13,
+                                          if (highlightPrefix != null)
+                                            TextSpan(
+                                              text: highlightPrefix,
+                                              style: TextStyle(
+                                                color: theme.dangerColor,
+                                                fontSize: 13,
+                                              ),
                                             ),
-                                          ),
+                                          if (mutedPrefix.isNotEmpty)
+                                            TextSpan(
+                                              text: mutedPrefix,
+                                              style: TextStyle(
+                                                color: theme.secondaryTextColor,
+                                                fontSize: 13,
+                                              ),
+                                            ),
                                           TextSpan(
                                             text: displayBody,
                                             style: TextStyle(

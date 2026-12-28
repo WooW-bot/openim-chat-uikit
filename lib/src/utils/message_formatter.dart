@@ -116,7 +116,10 @@ class MessageFormatter {
     text = text.replaceAll('@AtAllTag', '@所有人');
     final infoList = msg.atTextElem?.atUsersInfo;
     if (infoList != null) {
-      for (final u in infoList) {
+      final sorted = List<AtUserInfo>.from(infoList)
+        ..sort((a, b) =>
+            (b.atUserID?.length ?? 0).compareTo(a.atUserID?.length ?? 0));
+      for (final u in sorted) {
         final uid = u.atUserID;
         final nick = u.groupNickname;
         if (uid != null &&
@@ -160,48 +163,41 @@ class MessageFormatter {
       return tip.isEmpty ? '' : '[$tip]';
     }
 
-    switch (msg.contentType) {
-      case MessageType.text:
-        return msg.textElem?.content ?? '';
-      case MessageType.atText:
-        return formatAtText(msg);
-      case MessageType.quote:
-        return msg.quoteElem?.text ?? '';
-      case MessageType.picture:
-        return '[图片]';
-      case MessageType.voice:
-        return '[语音]';
-      case MessageType.video:
-        return '[视频]';
-      case MessageType.file:
-        return '[文件]';
-      case MessageType.location:
-        return '[位置]';
-      case MessageType.card:
-        return '[名片]';
-      case MessageType.merger:
-        return '[聊天记录]';
-      case MessageType.customFace:
-        return '[表情]';
-      case MessageType.advancedText:
-        final text = msg.advancedTextElem?.text?.trim() ?? '';
-        return text.isNotEmpty ? text : '[富文本消息]';
-      case MessageType.custom:
-      case MessageType.customMsgNotTriggerConversation:
+    final body = switch (msg.contentType) {
+      MessageType.text => msg.textElem?.content ?? '',
+      MessageType.atText => formatAtText(msg),
+      MessageType.quote => msg.quoteElem?.text ?? '',
+      MessageType.picture => '[图片]',
+      MessageType.voice => '[语音]',
+      MessageType.video => '[视频]',
+      MessageType.file => '[文件]',
+      MessageType.location => '[位置]',
+      MessageType.card => '[名片]',
+      MessageType.merger => '[聊天记录]',
+      MessageType.customFace => '[表情]',
+      MessageType.advancedText =>
+        (msg.advancedTextElem?.text?.trim() ?? '').isNotEmpty
+            ? msg.advancedTextElem!.text!.trim()
+            : '[富文本消息]',
+      MessageType.custom || MessageType.customMsgNotTriggerConversation => () {
         final call = parseCallMessage(msg);
-        if (call != null) {
-          return formatCallPreview(call);
-        }
+        if (call != null) return formatCallPreview(call);
         final meeting = parseMeetingMessage(msg);
-        if (meeting != null) {
-          return '[会议] ${meeting.title}';
-        }
+        if (meeting != null) return '[会议] ${meeting.title}';
         return msg.customElem?.description?.trim().isNotEmpty == true
             ? msg.customElem!.description!
             : '[自定义消息]';
-      default:
-        return '';
+      }(),
+      _ => '',
+    };
+    if (body.isEmpty) return '';
+
+    final isSelf = msg.sendID != null && msg.sendID == OpenIM.iMManager.userID;
+    final sender = msg.senderNickname?.trim() ?? '';
+    if (info.isGroupChat && !isSelf && sender.isNotEmpty) {
+      return '$sender: $body';
     }
+    return body;
   }
 
   /// Extracts displayable text for a chat bubble body.

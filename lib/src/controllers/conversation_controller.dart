@@ -4,6 +4,7 @@ import 'package:flutter/foundation.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../event_bridge.dart';
+import '../utils/message_formatter.dart';
 
 /// Pure [ChangeNotifier] controller for the conversation list.
 ///
@@ -77,13 +78,33 @@ class ConversationController extends ChangeNotifier {
   Future<void> markRead(String conversationID) async {
     await OpenIM.iMManager.conversationManager
         .markConversationMessageAsRead(conversationID: conversationID);
-    if (_disposed) return;
     final idx =
         _conversations.indexWhere((c) => c.conversationID == conversationID);
-    if (idx >= 0 && _conversations[idx].unreadCount != 0) {
-      _conversations[idx].unreadCount = 0;
-      _recalcUnread();
-      _safeNotify();
+    final shouldResetAt = idx >= 0 &&
+        _conversations[idx].isGroupChat &&
+        (_conversations[idx].groupAtType ?? GroupAtType.atNormal) !=
+            GroupAtType.atNormal;
+    if (shouldResetAt) {
+      try {
+        await OpenIM.iMManager.conversationManager.setConversation(
+          conversationID,
+          ConversationReq(groupAtType: GroupAtType.atNormal),
+        );
+      } catch (_) {}
+    }
+    if (_disposed) return;
+    final currentIdx =
+        _conversations.indexWhere((c) => c.conversationID == conversationID);
+    if (currentIdx >= 0) {
+      final changed = _conversations[currentIdx].unreadCount != 0 ||
+          (_conversations[currentIdx].groupAtType ?? GroupAtType.atNormal) !=
+              GroupAtType.atNormal;
+      if (changed) {
+        _conversations[currentIdx].unreadCount = 0;
+        _conversations[currentIdx].groupAtType = GroupAtType.atNormal;
+        _recalcUnread();
+        _safeNotify();
+      }
     }
   }
 
@@ -115,14 +136,21 @@ class ConversationController extends ChangeNotifier {
     }
   }
 
+  int _effectiveSortTime(ConversationInfo c) {
+    final msgTime = c.latestMsgSendTime ?? 0;
+    final hasDraft =
+        MessageFormatter.parseDraftText(c.draftText).trim().isNotEmpty;
+    if (!hasDraft) return msgTime;
+    final draftTime = c.draftTextTime ?? 0;
+    return draftTime > msgTime ? draftTime : msgTime;
+  }
+
   void _sortAndRecalc() {
     _conversations.sort((a, b) {
       final pinA = (a.isPinned ?? false) ? 1 : 0;
       final pinB = (b.isPinned ?? false) ? 1 : 0;
       if (pinA != pinB) return pinB.compareTo(pinA);
-      final timeA = a.latestMsgSendTime ?? 0;
-      final timeB = b.latestMsgSendTime ?? 0;
-      return timeB.compareTo(timeA);
+      return _effectiveSortTime(b).compareTo(_effectiveSortTime(a));
     });
     _recalcUnread();
   }
@@ -130,6 +158,7 @@ class ConversationController extends ChangeNotifier {
   void _recalcUnread() {
     var sum = 0;
     for (final c in _conversations) {
+      if ((c.recvMsgOpt ?? 0) != 0) continue;
       sum += c.unreadCount;
     }
     totalUnread.value = sum;
