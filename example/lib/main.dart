@@ -1,7 +1,6 @@
 import 'dart:convert';
 import 'dart:io';
 
-import 'package:crypto/crypto.dart';
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
@@ -14,8 +13,17 @@ import 'package:openim_chat_uikit_live/openim_chat_uikit_live.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
+import 'login_page.dart';
+
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
+  await SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
+  SystemChrome.setSystemUIOverlayStyle(
+    const SystemUiOverlayStyle(
+      statusBarColor: Colors.transparent,
+      systemNavigationBarColor: Colors.transparent,
+    ),
+  );
   await ImagePathResolver.warmUp();
   runApp(const UIKitExampleApp());
 }
@@ -42,268 +50,11 @@ class UIKitExampleApp extends StatelessWidget {
           colorSchemeSeed: ChatThemeData.dark.primaryColor,
           extensions: const [ChatThemeData.dark],
         ),
-        home: const _LoginPage(),
-      ),
-    );
-  }
-}
-
-class _LoginPage extends StatefulWidget {
-  const _LoginPage();
-
-  @override
-  State<_LoginPage> createState() => _LoginPageState();
-}
-
-class _LoginPageState extends State<_LoginPage> {
-  final _chatApiCtrl = TextEditingController(text: 'http://192.168.1.7:10008');
-  final _apiCtrl = TextEditingController(text: 'http://192.168.1.7:10002');
-  final _wsCtrl = TextEditingController(text: 'ws://192.168.1.7:10001');
-  final _areaCodeCtrl = TextEditingController(text: '+86');
-  final _phoneCtrl = TextEditingController();
-  final _passwordCtrl = TextEditingController();
-  // Local debug defaults (do not commit real tokens to a public repository).
-  final _userIdCtrl = TextEditingController(text: '8214060752');
-  final _tokenCtrl = TextEditingController(
-    text:
-        'eyJhbGciOiJIUzI1NiIsInR5cCI6IkpXVCJ9.eyJVc2VySUQiOiI4MjE0MDYwNzUyIiwiUGxhdGZvcm1JRCI6MSwiZXhwIjoxODA1ODk0NzMxLCJpYXQiOjE3OTgxMTg3MjYsImp0aSI6IjBiYzU0YjQ4LTNlZjYtNDY5Yi04MTQ2LWJjYjVmZGI3ZTAxOSJ9.cWo1U9zO4Jd75N3-bcelJ_JWEqJRd_c0-GR0I5giDOM',
-  );
-  final _dataDirCtrl = TextEditingController(text: Directory.systemTemp.path);
-
-  bool _usePasswordLogin = true;
-  bool _loading = false;
-  String? _error;
-
-  int _resolvePlatformID() {
-    if (Platform.isIOS) return IMPlatform.ios;
-    if (Platform.isAndroid) return IMPlatform.android;
-    if (Platform.isMacOS) return IMPlatform.xos;
-    if (Platform.isWindows) return IMPlatform.windows;
-    if (Platform.isLinux) return IMPlatform.linux;
-    return IMPlatform.web;
-  }
-
-  Future<({String userID, String imToken, String chatToken})> _chatLogin({
-    required String chatApiAddr,
-    required String areaCode,
-    required String phoneNumber,
-    required String password,
-    required int platformID,
-  }) async {
-    final client = HttpClient();
-    try {
-      final uri = Uri.parse('$chatApiAddr/account/login');
-      final req = await client.postUrl(uri);
-      req.headers.contentType = ContentType.json;
-      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
-      final passwordMd5 = md5.convert(utf8.encode(password)).toString();
-      req.write(jsonEncode({
-        'areaCode': areaCode,
-        'phoneNumber': phoneNumber,
-        'password': passwordMd5,
-        'platform': platformID,
-      }));
-      final resp = await req.close();
-      final body = await resp.transform(utf8.decoder).join();
-      final decoded = jsonDecode(body) as Map<String, dynamic>;
-      if (decoded['errCode'] != 0) {
-        throw StateError(
-          '${decoded['errCode']} ${decoded['errMsg']} ${decoded['errDlt'] ?? ''}'
-              .trim(),
-        );
-      }
-      final data = Map<String, dynamic>.from(decoded['data'] as Map);
-      return (
-        userID: (data['userID'] ?? '').toString(),
-        imToken: (data['imToken'] ?? '').toString(),
-        chatToken: (data['chatToken'] ?? '').toString(),
-      );
-    } finally {
-      client.close();
-    }
-  }
-
-  Future<void> _login() async {
-    final chatApiAddr = _chatApiCtrl.text.trim();
-    final apiAddr = _apiCtrl.text.trim();
-    final wsAddr = _wsCtrl.text.trim();
-    final dataDir = _dataDirCtrl.text.trim();
-    final platformID = _resolvePlatformID();
-
-    setState(() {
-      _loading = true;
-      _error = null;
-    });
-
-    try {
-      String userID;
-      String imToken;
-      String chatToken = '';
-
-      if (_usePasswordLogin) {
-        final areaCode = _areaCodeCtrl.text.trim();
-        final phone = _phoneCtrl.text.trim();
-        final password = _passwordCtrl.text;
-        if (chatApiAddr.isEmpty || phone.isEmpty || password.isEmpty) {
-          setState(() {
-            _error = '请填写 Chat API、手机号和密码';
-            _loading = false;
-          });
-          return;
-        }
-        final cert = await _chatLogin(
-          chatApiAddr: chatApiAddr,
-          areaCode: areaCode,
-          phoneNumber: phone,
-          password: password,
-          platformID: platformID,
-        );
-        userID = cert.userID;
-        imToken = cert.imToken;
-        chatToken = cert.chatToken;
-      } else {
-        userID = _userIdCtrl.text.trim();
-        imToken = _tokenCtrl.text.trim();
-        if (userID.isEmpty || imToken.isEmpty) {
-          setState(() {
-            _error = '请填写 User ID 和 Token';
-            _loading = false;
-          });
-          return;
-        }
-      }
-
-      await OpenIM.iMManager.initSDK(
-        platformID: platformID,
-        apiAddr: apiAddr,
-        wsAddr: wsAddr,
-        dataDir: dataDir,
-        listener: OnConnectListener(),
-      );
-      await UIKitEventBridge.instance.install();
-      await OpenIM.iMManager.login(
-        userID: userID,
-        token: imToken,
-        checkLoginStatus: false,
-      );
-
-      if (!mounted) return;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => _HomePage(
-            chatApiUrl: chatApiAddr,
+        home: LoginPage(
+          homeBuilder: (chatApiUrl, chatToken) => _HomePage(
+            chatApiUrl: chatApiUrl,
             chatToken: chatToken,
           ),
-        ),
-      );
-    } catch (e) {
-      if (!mounted) return;
-      setState(() => _error = e.toString());
-    } finally {
-      if (mounted) setState(() => _loading = false);
-    }
-  }
-
-  @override
-  void dispose() {
-    _chatApiCtrl.dispose();
-    _apiCtrl.dispose();
-    _wsCtrl.dispose();
-    _areaCodeCtrl.dispose();
-    _phoneCtrl.dispose();
-    _passwordCtrl.dispose();
-    _userIdCtrl.dispose();
-    _tokenCtrl.dispose();
-    _dataDirCtrl.dispose();
-    super.dispose();
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    final theme = ChatThemeData.of(context);
-
-    return Scaffold(
-      backgroundColor: theme.pageBackground,
-      appBar: AppBar(title: const Text('登录 OpenIM')),
-      body: ListView(
-        padding: const EdgeInsets.all(16),
-        children: [
-          SegmentedButton<bool>(
-            segments: const [
-              ButtonSegment(value: true, label: Text('手机号密码')),
-              ButtonSegment(value: false, label: Text('IM Token')),
-            ],
-            selected: {_usePasswordLogin},
-            onSelectionChanged: (s) =>
-                setState(() => _usePasswordLogin = s.first),
-          ),
-          const SizedBox(height: 16),
-          _field('Chat API', _chatApiCtrl),
-          _field('API Addr', _apiCtrl),
-          _field('WS Addr', _wsCtrl),
-          _field('Data Dir', _dataDirCtrl),
-          if (_usePasswordLogin) ...[
-            Row(
-              children: [
-                SizedBox(
-                  width: 84,
-                  child: _field('区号', _areaCodeCtrl),
-                ),
-                const SizedBox(width: 8),
-                Expanded(child: _field('手机号', _phoneCtrl)),
-              ],
-            ),
-            _field('密码', _passwordCtrl, obscureText: true),
-          ] else ...[
-            _field('User ID', _userIdCtrl),
-            _field('Token', _tokenCtrl, maxLines: 2),
-          ],
-          if (_error != null) ...[
-            const SizedBox(height: 8),
-            Text(_error!, style: TextStyle(color: theme.dangerColor)),
-          ],
-          const SizedBox(height: 20),
-          SizedBox(
-            height: 44,
-            child: ElevatedButton(
-              onPressed: _loading ? null : _login,
-              style: ElevatedButton.styleFrom(
-                backgroundColor: theme.primaryColor,
-                foregroundColor: Colors.white,
-              ),
-              child: _loading
-                  ? const SizedBox(
-                      width: 18,
-                      height: 18,
-                      child: CircularProgressIndicator(
-                        strokeWidth: 2,
-                        color: Colors.white,
-                      ),
-                    )
-                  : const Text('登录'),
-            ),
-          ),
-        ],
-      ),
-    );
-  }
-
-  Widget _field(
-    String label,
-    TextEditingController ctrl, {
-    int maxLines = 1,
-    bool obscureText = false,
-  }) {
-    return Padding(
-      padding: const EdgeInsets.only(bottom: 12),
-      child: TextField(
-        controller: ctrl,
-        maxLines: obscureText ? 1 : maxLines,
-        obscureText: obscureText,
-        decoration: InputDecoration(
-          labelText: label,
-          filled: true,
-          border: OutlineInputBorder(borderRadius: BorderRadius.circular(6)),
         ),
       ),
     );
@@ -1036,7 +787,14 @@ class _HomePageState extends State<_HomePage> {
     await OpenIM.iMManager.logout();
     if (!mounted) return;
     Navigator.of(context).pushReplacement(
-      MaterialPageRoute(builder: (_) => const _LoginPage()),
+      MaterialPageRoute(
+        builder: (_) => LoginPage(
+          homeBuilder: (chatApiUrl, chatToken) => _HomePage(
+            chatApiUrl: chatApiUrl,
+            chatToken: chatToken,
+          ),
+        ),
+      ),
     );
   }
 
