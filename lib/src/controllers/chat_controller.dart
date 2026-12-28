@@ -65,6 +65,13 @@ class ChatController extends ChangeNotifier {
   final ValueNotifier<int> unreadWhileAway = ValueNotifier<int>(0);
   final ValueNotifier<Message?> quotingMessage = ValueNotifier<Message?>(null);
   final ValueNotifier<bool> peerTyping = ValueNotifier<bool>(false);
+  final ValueNotifier<Message?> jumpTarget = ValueNotifier<Message?>(null);
+
+  /// Requests the attached `ChatPage` to scroll to and highlight [message].
+  void requestJumpToMessage(Message message) {
+    if (_disposed) return;
+    jumpTarget.value = message;
+  }
 
   /// Updated by the scroll view; when `false`, incoming messages are NOT
   /// auto-marked as read until the user scrolls back near the bottom.
@@ -949,6 +956,7 @@ class ChatController extends ChangeNotifier {
     unreadWhileAway.dispose();
     quotingMessage.dispose();
     peerTyping.dispose();
+    jumpTarget.dispose();
     super.dispose();
   }
 }

@@ -480,7 +480,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  void _openChat(ConversationInfo info) {
+  void _openChat(ConversationInfo info, {Message? initialJumpMessage}) {
     final initialUnreadCount = info.unreadCount;
     final initialGroupAtType = info.groupAtType ?? GroupAtType.atNormal;
     _conversationCtrl.markRead(info.conversationID);
@@ -490,6 +490,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       groupID: info.groupID,
       eventBridge: UIKitEventBridge.instance,
     );
+    if (initialJumpMessage != null) {
+      chatCtrl.requestJumpToMessage(initialJumpMessage);
+    }
     final title = info.showName?.trim().isNotEmpty == true
         ? info.showName!
         : (info.userID ?? info.groupID ?? info.conversationID);
@@ -580,6 +583,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                       onLeftGroup: () {
                         _conversationCtrl.load();
                         Navigator.of(context).pop();
+                      },
+                      onTapSearchResult: (msg) {
+                        Navigator.of(context).pop();
+                        chatCtrl.requestJumpToMessage(msg);
                       },
                     ),
                   ),
@@ -1037,14 +1044,14 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                       Navigator.of(searchCtx).pop();
                       _openGroupChat(group);
                     },
-                    onTapMessage: (cid, _) async {
+                    onTapMessage: (cid, msg) async {
                       final list = _conversationCtrl.conversations
                           .where((c) => c.conversationID == cid);
                       if (list.isEmpty) return;
                       final info = list.first;
                       if (!searchCtx.mounted) return;
                       Navigator.of(searchCtx).pop();
-                      _openChat(info);
+                      _openChat(info, initialJumpMessage: msg);
                     },
                   ),
                 ),

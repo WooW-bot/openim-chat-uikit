@@ -144,7 +144,11 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.scrollToBottomTick.addListener(_scrollToBottom);
     widget.controller.incomingMessageTick
         .addListener(_scrollToBottomIfNearEnd);
-    widget.controller.loadInitial().then((_) => _checkPendingAtMessage());
+    widget.controller.jumpTarget.addListener(_handleJumpTarget);
+    widget.controller.loadInitial().then((_) {
+      _checkPendingAtMessage();
+      _handleJumpTarget();
+    });
     _checkBlacklistIfNeeded();
   }
 
@@ -265,6 +269,55 @@ class _ChatPageState extends State<ChatPage> {
     });
   }
 
+  Future<void> _handleJumpTarget() async {
+    final target = widget.controller.jumpTarget.value;
+    if (target == null || !mounted) return;
+    widget.controller.jumpTarget.value = null;
+
+    final targetId = target.clientMsgID ?? '';
+    final targetServerId = target.serverMsgID ?? '';
+    final targetSeq = target.seq ?? 0;
+
+    String? findLoadedId() {
+      for (final m in widget.controller.messages) {
+        final matchClient =
+            targetId.isNotEmpty && m.clientMsgID == targetId;
+        final matchServer =
+            targetServerId.isNotEmpty && m.serverMsgID == targetServerId;
+        final matchSeq = targetSeq > 0 && m.seq == targetSeq;
+        if (matchClient || matchServer || matchSeq) {
+          return m.clientMsgID;
+        }
+      }
+      return null;
+    }
+
+    var foundId = findLoadedId();
+    var extraLoads = 0;
+    while (foundId == null &&
+        extraLoads < 5 &&
+        widget.controller.hasMore &&
+        mounted) {
+      extraLoads++;
+      await widget.controller.loadMore();
+      foundId = findLoadedId();
+    }
+
+    if (!mounted) return;
+    if (foundId != null && foundId.isNotEmpty) {
+      await _scrollToMessageId(foundId);
+    } else {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('原消息较早，请继续上滑查看'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    }
+  }
+
   Future<void> _checkBlacklistIfNeeded() async {
     final uid = widget.controller.userID;
     if (uid == null || uid.isEmpty) return;
@@ -348,6 +401,7 @@ class _ChatPageState extends State<ChatPage> {
     widget.controller.scrollToBottomTick.removeListener(_scrollToBottom);
     widget.controller.incomingMessageTick
         .removeListener(_scrollToBottomIfNearEnd);
+    widget.controller.jumpTarget.removeListener(_handleJumpTarget);
     _scrollController.removeListener(_onScroll);
     _scrollController.dispose();
     _inputController.dispose();

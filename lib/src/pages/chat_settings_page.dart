@@ -21,6 +21,7 @@ class ChatSettingsPage extends StatefulWidget {
     this.onChanged,
     this.onCleared,
     this.onLeftGroup,
+    this.onTapSearchResult,
   });
 
   final ConversationInfo conversation;
@@ -28,6 +29,7 @@ class ChatSettingsPage extends StatefulWidget {
   final VoidCallback? onChanged;
   final VoidCallback? onCleared;
   final VoidCallback? onLeftGroup;
+  final ValueChanged<Message>? onTapSearchResult;
 
   @override
   State<ChatSettingsPage> createState() => _ChatSettingsPageState();
@@ -854,6 +856,14 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                   MaterialPageRoute(
                     builder: (_) => ChatHistorySearchPage(
                       conversationID: info.conversationID,
+                      onTapMessage: (msg) {
+                        Navigator.of(context).pop();
+                        if (widget.onTapSearchResult != null) {
+                          widget.onTapSearchResult!(msg);
+                        } else {
+                          Navigator.of(context).pop(msg);
+                        }
+                      },
                     ),
                   ),
                 );
