@@ -50,8 +50,14 @@ class ChatController extends ChangeNotifier {
 
   final List<Message> _messages = [];
   final Set<String> _readClientMsgIDs = {};
-  final Map<String, ({String text, DateTime expiresAt})> _revokedEditableText =
-      {};
+  final Map<
+      String,
+      ({
+        String text,
+        DateTime expiresAt,
+        Message? quoteMessage,
+        List<AtUserInfo> atUsers,
+      })> _revokedEditableText = {};
   final Map<String, Timer> _reEditTimers = {};
   final ValueNotifier<bool> isSending = ValueNotifier<bool>(false);
   final ValueNotifier<int> scrollToBottomTick = ValueNotifier<int>(0);
@@ -96,10 +102,15 @@ class ChatController extends ChangeNotifier {
 
   bool isSelf(Message msg) => msg.sendID == selfUserID;
 
-  /// Returns the original text of a message revoked by the current user in
-  /// this session (within 5 minutes) so the UI can show a WeChat-style
-  /// "重新编辑" action.
-  String? revokedTextFor(Message msg) {
+  /// Returns the cached editable payload of a message revoked by the current
+  /// user in this session (within 5 minutes), including optional quote and `@`
+  /// mention metadata so "重新编辑" restores the full message type.
+  ({
+    String text,
+    DateTime expiresAt,
+    Message? quoteMessage,
+    List<AtUserInfo> atUsers,
+  })? revokedEntryFor(Message msg) {
     final id = msg.clientMsgID;
     if (id == null ||
         !isSelf(msg) ||
@@ -113,8 +124,13 @@ class ChatController extends ChangeNotifier {
       _reEditTimers.remove(id)?.cancel();
       return null;
     }
-    return entry.text;
+    return entry;
   }
+
+  /// Returns the original text of a message revoked by the current user in
+  /// this session (within 5 minutes) so the UI can show a WeChat-style
+  /// "重新编辑" action.
+  String? revokedTextFor(Message msg) => revokedEntryFor(msg)?.text;
 
   Future<void> loadInitial() async {
     if (_disposed) return;
@@ -427,8 +443,13 @@ class ChatController extends ChangeNotifier {
           return '$sender: ${MessageFormatter.bubbleText(m)}';
         }).toList();
 
-    final recvUserID = targetUserID ?? userID;
-    final recvGroupID = targetGroupID ?? groupID;
+    final normTargetUser =
+        targetUserID?.isNotEmpty == true ? targetUserID : null;
+    final normTargetGroup =
+        targetGroupID?.isNotEmpty == true ? targetGroupID : null;
+    final hasExplicitTarget = normTargetUser != null || normTargetGroup != null;
+    final recvUserID = hasExplicitTarget ? normTargetUser : userID;
+    final recvGroupID = hasExplicitTarget ? normTargetGroup : groupID;
     final isSameConversation =
         (recvUserID == userID && recvGroupID == groupID);
     final pushInfo = offlinePushInfo ??
@@ -468,8 +489,13 @@ class ChatController extends ChangeNotifier {
     OfflinePushInfo? offlinePushInfo,
   }) async {
     if (_disposed) return;
-    final recvUserID = targetUserID ?? userID;
-    final recvGroupID = targetGroupID ?? groupID;
+    final normTargetUser =
+        targetUserID?.isNotEmpty == true ? targetUserID : null;
+    final normTargetGroup =
+        targetGroupID?.isNotEmpty == true ? targetGroupID : null;
+    final hasExplicitTarget = normTargetUser != null || normTargetGroup != null;
+    final recvUserID = hasExplicitTarget ? normTargetUser : userID;
+    final recvGroupID = hasExplicitTarget ? normTargetGroup : groupID;
     final isSameConversation =
         (recvUserID == userID && recvGroupID == groupID);
     final pushInfo = offlinePushInfo ??
@@ -834,9 +860,26 @@ class ChatController extends ChangeNotifier {
           _ => null,
         };
         if (originalText != null && originalText.isNotEmpty) {
+          final atUsers = <AtUserInfo>[];
+          if (msg.contentType == MessageType.atText) {
+            final infoList = msg.atTextElem?.atUsersInfo;
+            if (infoList != null) {
+              atUsers.addAll(infoList);
+            }
+            final atAllTag = OpenIM.iMManager.conversationManager.atAllTag;
+            final atList = msg.atTextElem?.atUserList ?? const <String>[];
+            if (atList.contains(atAllTag) &&
+                !atUsers.any((u) => u.atUserID == atAllTag)) {
+              atUsers.add(AtUserInfo(atUserID: atAllTag, groupNickname: '所有人'));
+            }
+          }
           _revokedEditableText[id] = (
             text: originalText,
             expiresAt: DateTime.now().add(_reEditWindow),
+            quoteMessage: msg.contentType == MessageType.quote
+                ? msg.quoteElem?.quoteMessage
+                : null,
+            atUsers: atUsers,
           );
           _reEditTimers.remove(id)?.cancel();
           _reEditTimers[id] = Timer(_reEditWindow, () {

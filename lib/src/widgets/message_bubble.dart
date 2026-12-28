@@ -23,6 +23,7 @@ class MessageBubble extends StatelessWidget {
     this.showMessageTime = false,
     this.onTap,
     this.onLongPress,
+    this.onLongPressWithRect,
     this.onRetry,
     this.onReEdit,
     this.onTapAvatar,
@@ -40,6 +41,7 @@ class MessageBubble extends StatelessWidget {
   final bool showMessageTime;
   final VoidCallback? onTap;
   final VoidCallback? onLongPress;
+  final ValueChanged<Rect>? onLongPressWithRect;
   final VoidCallback? onRetry;
   final VoidCallback? onReEdit;
   final VoidCallback? onTapAvatar;
@@ -115,12 +117,27 @@ class MessageBubble extends StatelessWidget {
         ? GestureDetector(onTap: onTapAvatar, child: avatarWidget)
         : avatarWidget;
 
-    final content = GestureDetector(
-      onTap: onTap,
-      onLongPress: onLongPress,
-      child: ConstrainedBox(
-        constraints: BoxConstraints(maxWidth: maxBubbleWidth),
-        child: contentWidget,
+    final content = Builder(
+      builder: (bubbleCtx) => GestureDetector(
+        onTap: onTap,
+        onLongPress: (onLongPressWithRect != null || onLongPress != null)
+            ? () {
+                if (onLongPressWithRect != null) {
+                  final box = bubbleCtx.findRenderObject() as RenderBox?;
+                  if (box != null && box.hasSize) {
+                    onLongPressWithRect!(
+                      box.localToGlobal(Offset.zero) & box.size,
+                    );
+                    return;
+                  }
+                }
+                onLongPress?.call();
+              }
+            : null,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(maxWidth: maxBubbleWidth),
+          child: contentWidget,
+        ),
       ),
     );
 

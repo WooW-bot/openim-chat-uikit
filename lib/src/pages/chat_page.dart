@@ -9,6 +9,7 @@ import '../controllers/chat_controller.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/message_bubble.dart';
+import '../widgets/message_menu_overlay.dart';
 import '../widgets/wechat_avatar.dart';
 import '../utils/message_formatter.dart';
 import 'image_viewer_page.dart';
@@ -330,8 +331,17 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  VoidCallback? _dismissMenuFn;
+
+  void _dismissMenu() {
+    final fn = _dismissMenuFn;
+    _dismissMenuFn = null;
+    fn?.call();
+  }
+
   @override
   void dispose() {
+    _dismissMenu();
     _highlightTimer?.cancel();
     _inputController.removeListener(_onInputChanged);
     widget.controller.saveDraft(_inputController.text);
@@ -465,7 +475,7 @@ class _ChatPageState extends State<ChatPage> {
                   final msg = messages[msgIndex];
                   final isSelf = widget.controller.isSelf(msg);
                   final showTime = _shouldShowTime(messages, msgIndex);
-                  final reEditText = widget.controller.revokedTextFor(msg);
+                  final reEdit = widget.controller.revokedEntryFor(msg);
                   final msgId = msg.clientMsgID;
                   final isSelectable = _selectMode &&
                       msgId != null &&
@@ -473,13 +483,32 @@ class _ChatPageState extends State<ChatPage> {
                       !MessageFormatter.isNotification(msg);
                   final isSelected =
                       isSelectable && _selectedMsgIds.contains(msgId);
-                  final quoteId = msg.quoteElem?.quoteMessage?.clientMsgID;
-                  final quoteRevoked = quoteId != null &&
-                      quoteId.isNotEmpty &&
-                      messages.any((m) =>
-                          m.clientMsgID == quoteId &&
-                          m.contentType ==
-                              MessageType.revokeMessageNotification);
+                  final quoted = msg.quoteElem?.quoteMessage;
+                  final quoteClientId = quoted?.clientMsgID ?? '';
+                  final quoteServerId = quoted?.serverMsgID ?? '';
+                  final quoteSeq = quoted?.seq ?? 0;
+                  final hasQuoteRef = quoteClientId.isNotEmpty ||
+                      quoteServerId.isNotEmpty ||
+                      quoteSeq > 0;
+                  final targetQuoteMsg = hasQuoteRef
+                      ? messages.where((m) {
+                          if (quoteClientId.isNotEmpty &&
+                              m.clientMsgID == quoteClientId) {
+                            return true;
+                          }
+                          if (quoteServerId.isNotEmpty &&
+                              m.serverMsgID == quoteServerId) {
+                            return true;
+                          }
+                          if (quoteSeq > 0 && m.seq == quoteSeq) {
+                            return true;
+                          }
+                          return false;
+                        }).firstOrNull
+                      : null;
+                  final quoteRevoked = targetQuoteMsg?.contentType ==
+                      MessageType.revokeMessageNotification;
+                  final quoteTargetId = targetQuoteMsg?.clientMsgID;
                   final bubble = MessageBubble(
                     key: msgId != null ? ValueKey(msgId) : null,
                     message: msg,
@@ -487,11 +516,10 @@ class _ChatPageState extends State<ChatPage> {
                     isHighlighted:
                         msgId != null && msgId == _highlightedMsgId,
                     quoteRevoked: quoteRevoked,
-                    onTapQuote: (quoteId != null &&
-                            quoteId.isNotEmpty &&
-                            !quoteRevoked &&
-                            messages.any((m) => m.clientMsgID == quoteId))
-                        ? () => _scrollToMessageId(quoteId)
+                    onTapQuote: (quoteTargetId != null &&
+                            quoteTargetId.isNotEmpty &&
+                            !quoteRevoked)
+                        ? () => _scrollToMessageId(quoteTargetId)
                         : null,
                     showSenderName: isGroup && !isSelf,
                     showReadStatus: !isGroup && isSelf,
@@ -505,24 +533,30 @@ class _ChatPageState extends State<ChatPage> {
                         ? (isSelectable ? () => _toggleSelected(msgId) : null)
                         : () => _handleMessageTap(context, msg),
                     onRetry: () => widget.controller.retrySend(msg),
-                    onReEdit: (!_selectMode && reEditText != null)
+                    onReEdit: (!_selectMode && reEdit != null)
                         ? () {
+                            _pendingMentions
+                              ..clear()
+                              ..addAll(reEdit.atUsers);
+                            widget.controller.setQuoteMessage(
+                              reEdit.quoteMessage,
+                            );
                             _inputController.value = TextEditingValue(
-                              text: reEditText,
+                              text: reEdit.text,
                               selection: TextSelection.collapsed(
-                                offset: reEditText.length,
+                                offset: reEdit.text.length,
                               ),
                             );
                             _inputFocusNode.requestFocus();
                           }
                         : null,
-                    onLongPress: _selectMode
+                    onLongPressWithRect: _selectMode
                         ? null
-                        : () {
+                        : (rect) {
                             if (widget.onMessageLongPress != null) {
                               widget.onMessageLongPress!(msg);
                             } else {
-                              _showDefaultActions(context, msg, isSelf);
+                              _showDefaultActions(context, msg, isSelf, rect);
                             }
                           },
                   );
@@ -846,7 +880,10 @@ class _ChatPageState extends State<ChatPage> {
     var text = rawText;
     final usedIds = <String>[];
     final usedInfos = <AtUserInfo>[];
-    for (final info in _pendingMentions) {
+    final sortedMentions = List<AtUserInfo>.from(_pendingMentions)
+      ..sort((a, b) =>
+          (b.groupNickname?.length ?? 0).compareTo(a.groupNickname?.length ?? 0));
+    for (final info in sortedMentions) {
       final uid = info.atUserID;
       final nick = info.groupNickname;
       if (uid == null || uid.isEmpty || nick == null || nick.isEmpty) continue;
@@ -1377,10 +1414,18 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  void _showDefaultActions(BuildContext context, Message msg, bool isSelf) {
+  void _showDefaultActions(
+    BuildContext context,
+    Message msg,
+    bool isSelf,
+    Rect anchorRect,
+  ) {
+    HapticFeedback.lightImpact();
+    _dismissMenu();
+
     final copyText = switch (msg.contentType) {
       MessageType.text => msg.textElem?.content,
-      MessageType.atText => msg.atTextElem?.text,
+      MessageType.atText => MessageFormatter.formatAtText(msg),
       MessageType.quote => msg.quoteElem?.text,
       _ => null,
     };
@@ -1390,74 +1435,53 @@ class _ChatPageState extends State<ChatPage> {
         : const Duration(minutes: 2).inMilliseconds;
     final withinRevokeWindow = sendTime <= 0 ||
         (DateTime.now().millisecondsSinceEpoch - sendTime) <= revokeWindowMs;
-    final canRevoke = isSelf &&
-        msg.contentType != MessageType.revokeMessageNotification &&
-        withinRevokeWindow;
+    final isRevoked = msg.contentType == MessageType.revokeMessageNotification;
+    final canRevoke = isSelf && !isRevoked && withinRevokeWindow;
 
-    showModalBottomSheet<void>(
+    final actions = <MessageMenuAction>[
+      if (copyText != null && copyText.isNotEmpty)
+        MessageMenuAction(
+          icon: Icons.copy_outlined,
+          label: '复制',
+          onTap: () => Clipboard.setData(ClipboardData(text: copyText)),
+        ),
+      if (!isRevoked)
+        MessageMenuAction(
+          icon: Icons.shortcut_outlined,
+          label: '转发',
+          onTap: () => _forwardSingleMessage(msg),
+        ),
+      MessageMenuAction(
+        icon: Icons.delete_outline,
+        label: '删除',
+        onTap: () => widget.controller.deleteMessage(msg),
+      ),
+      if (!isRevoked)
+        MessageMenuAction(
+          icon: Icons.checklist_outlined,
+          label: '多选',
+          onTap: () => _enterSelectMode(msg),
+        ),
+      if (!isRevoked)
+        MessageMenuAction(
+          icon: Icons.format_quote_outlined,
+          label: '引用',
+          onTap: () => widget.controller.setQuoteMessage(msg),
+        ),
+      if (canRevoke)
+        MessageMenuAction(
+          icon: Icons.undo_outlined,
+          label: '撤回',
+          onTap: () => widget.controller.revokeMessage(msg),
+        ),
+    ];
+
+    _dismissMenuFn = showWeChatMessageMenu(
       context: context,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              if (copyText != null && copyText.isNotEmpty)
-                ListTile(
-                  leading: const Icon(Icons.copy_outlined),
-                  title: const Text('复制'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    Clipboard.setData(ClipboardData(text: copyText));
-                  },
-                ),
-              if (msg.contentType != MessageType.revokeMessageNotification)
-                ListTile(
-                  leading: const Icon(Icons.format_quote_outlined),
-                  title: const Text('引用'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    widget.controller.setQuoteMessage(msg);
-                  },
-                ),
-              if (msg.contentType != MessageType.revokeMessageNotification)
-                ListTile(
-                  leading: const Icon(Icons.shortcut_outlined),
-                  title: const Text('转发'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _forwardSingleMessage(msg);
-                  },
-                ),
-              if (msg.contentType != MessageType.revokeMessageNotification)
-                ListTile(
-                  leading: const Icon(Icons.checklist_outlined),
-                  title: const Text('多选'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    _enterSelectMode(msg);
-                  },
-                ),
-              if (canRevoke)
-                ListTile(
-                  leading: const Icon(Icons.undo_outlined),
-                  title: const Text('撤回'),
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    widget.controller.revokeMessage(msg);
-                  },
-                ),
-              ListTile(
-                leading: const Icon(Icons.delete_outline),
-                title: const Text('删除'),
-                onTap: () {
-                  Navigator.pop(sheetContext);
-                  widget.controller.deleteMessage(msg);
-                },
-              ),
-            ],
-          ),
-        );
-      },
+      anchorRect: anchorRect,
+      actions: actions,
+      isSelf: isSelf,
+      onDismiss: () => _dismissMenuFn = null,
     );
   }
 }
