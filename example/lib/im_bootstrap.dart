@@ -31,6 +31,7 @@ Future<void> initAndLoginIM({
     wsAddr: wsAddr,
     dataDir: dataDir,
     listener: OnConnectListener(
+      onConnectSuccess: () => UIKitEventBridge.instance.notifyReconnected(),
       onUserTokenExpired: onSessionInvalidated,
       onKickedOffline: onSessionInvalidated,
     ),

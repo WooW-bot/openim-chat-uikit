@@ -62,6 +62,9 @@ class ChatController extends ChangeNotifier {
         }
         uploadProgressTick.value++;
       });
+      _reconnectSub = eventBridge.reconnected.listen((_) {
+        if (!_disposed) _reconcileRecentMessages();
+      });
     }
   }
 
@@ -151,6 +154,8 @@ class ChatController extends ChangeNotifier {
   StreamSubscription<BlacklistInfo>? _blackDelSub;
   StreamSubscription<List<ConversationInfo>>? _convChangedSub;
   StreamSubscription<({String clientMsgID, int progress})>? _progressSub;
+  StreamSubscription<void>? _reconnectSub;
+  bool _reconciling = false;
 
   Timer? _typingTimeoutTimer;
   Timer? _typingDebounceTimer;
@@ -845,6 +850,50 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  Future<void> _reconcileRecentMessages() async {
+    if (_disposed || _reconciling) return;
+    _reconciling = true;
+    try {
+      final res = await OpenIM.iMManager.messageManager
+          .getAdvancedHistoryMessageList(
+        conversationID: conversationID,
+        count: 20,
+      );
+      if (_disposed) return;
+      final fetched = res.messageList ?? const <Message>[];
+      var changed = false;
+      for (final m in fetched) {
+        final id = m.clientMsgID;
+        if (id == null || id.isEmpty) continue;
+        final idx = _messages.indexWhere((x) => x.clientMsgID == id);
+        if (idx >= 0) {
+          final local = _messages[idx];
+          final needsUpdate = local.status != m.status ||
+              (m.isRead == true && local.isRead != true) ||
+              ((local.seq ?? 0) == 0 && (m.seq ?? 0) > 0);
+          if (needsUpdate) {
+            _replaceByClientMsgID(id, m);
+            changed = true;
+          }
+        } else {
+          _messages.add(m);
+          changed = true;
+        }
+      }
+      if (changed) {
+        _messages.sort((a, b) {
+          final timeCmp = (b.sendTime ?? 0).compareTo(a.sendTime ?? 0);
+          if (timeCmp != 0) return timeCmp;
+          return (b.seq ?? 0).compareTo(a.seq ?? 0);
+        });
+        _safeNotify();
+      }
+    } catch (_) {
+    } finally {
+      _reconciling = false;
+    }
+  }
+
   /// Collapses the scrolled-up viewport anchor back to the latest message.
   void resetScrollAnchor({bool notify = true}) {
     if (pendingNewOffset == 0) return;
@@ -1343,6 +1392,7 @@ class ChatController extends ChangeNotifier {
     _blackDelSub?.cancel();
     _convChangedSub?.cancel();
     _progressSub?.cancel();
+    _reconnectSub?.cancel();
     _uploadProgress.clear();
     for (final timer in _pendingFailureTimers.values) {
       timer.cancel();

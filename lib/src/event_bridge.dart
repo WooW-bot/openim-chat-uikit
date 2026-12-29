@@ -32,6 +32,7 @@ class UIKitEventBridge {
       StreamController<FriendApplicationInfo>.broadcast();
   final _msgSendProgress =
       StreamController<({String clientMsgID, int progress})>.broadcast();
+  final _reconnected = StreamController<void>.broadcast();
 
   bool _installed = false;
 
@@ -57,6 +58,16 @@ class UIKitEventBridge {
       _friendApplicationAdded.stream;
   Stream<({String clientMsgID, int progress})> get msgSendProgress =>
       _msgSendProgress.stream;
+  Stream<void> get reconnected => _reconnected.stream;
+
+  /// Call from the host app's `OnConnectListener.onConnectSuccess` so open
+  /// [ChatController] instances automatically reconcile recent messages after
+  /// a WebSocket reconnect.
+  void notifyReconnected() {
+    if (!_reconnected.isClosed) {
+      _reconnected.add(null);
+    }
+  }
 
   /// Registers SDK listeners on [OpenIM.iMManager]. Safe to call multiple times.
   Future<void> install() async {
@@ -169,6 +180,7 @@ class UIKitEventBridge {
       _blackDeleted.close(),
       _friendApplicationAdded.close(),
       _msgSendProgress.close(),
+      _reconnected.close(),
     ]);
   }
 }
