@@ -253,6 +253,42 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
                               ],
                             ),
                             const SizedBox(height: 5),
+                            Builder(
+                              builder: (_) {
+                                final ff =
+                                    MessageFormatter.parseForwardSource(msg);
+                                if (ff == null) return const SizedBox.shrink();
+                                final label = ff.nickname.isNotEmpty
+                                    ? '已转发自 ${ff.nickname}'
+                                    : '已转发';
+                                return Padding(
+                                  padding: const EdgeInsets.only(bottom: 3),
+                                  child: Row(
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Icon(
+                                        Icons.shortcut_rounded,
+                                        size: 12,
+                                        color: theme.primaryColor,
+                                      ),
+                                      const SizedBox(width: 3),
+                                      Flexible(
+                                        child: Text(
+                                          label,
+                                          maxLines: 1,
+                                          overflow: TextOverflow.ellipsis,
+                                          style: TextStyle(
+                                            color: theme.primaryColor,
+                                            fontSize: 11,
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                );
+                              },
+                            ),
                             _buildContent(context, theme, msg, index),
                           ],
                         ),
