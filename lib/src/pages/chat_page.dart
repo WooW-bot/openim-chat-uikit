@@ -10,6 +10,7 @@ import '../theme/chat_theme.dart';
 import '../widgets/chat_input_bar.dart';
 import '../widgets/message_bubble.dart';
 import '../widgets/message_menu_overlay.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 import '../utils/message_formatter.dart';
 import 'forward_target_page.dart';
@@ -1560,16 +1561,69 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _confirmAndDeleteSingle(Message msg) async {
+    final confirmed = await showWeChatActionSheet<bool>(
+      context: context,
+      title: '删除后，将从本地记录中移除，确定删除？',
+      items: const [
+        WeChatActionSheetItem<bool>(
+          label: '删除',
+          value: true,
+          isDestructive: true,
+        ),
+      ],
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      await widget.controller.deleteMessage(msg);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('删除失败: $e'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+    }
+  }
+
   Future<void> _deleteSelected() async {
     final selected = widget.controller.messages
         .where((m) =>
             m.clientMsgID != null && _selectedMsgIds.contains(m.clientMsgID))
         .toList();
-    for (final msg in selected) {
-      await widget.controller.deleteMessage(msg);
+    if (selected.isEmpty) return;
+    final confirmed = await showWeChatActionSheet<bool>(
+      context: context,
+      title: '确定删除选中的 ${selected.length} 条消息？',
+      items: const [
+        WeChatActionSheetItem<bool>(
+          label: '删除',
+          value: true,
+          isDestructive: true,
+        ),
+      ],
+    );
+    if (confirmed != true || !mounted) return;
+    try {
+      for (final msg in selected) {
+        await widget.controller.deleteMessage(msg);
+      }
+      if (!mounted) return;
+      _exitSelectMode();
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('删除失败: $e'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
     }
-    if (!mounted) return;
-    _exitSelectMode();
   }
 
   void _handleMessageTap(BuildContext context, Message msg) {
@@ -1732,7 +1786,7 @@ class _ChatPageState extends State<ChatPage> {
       MessageMenuAction(
         icon: Icons.delete_outline,
         label: '删除',
-        onTap: () => widget.controller.deleteMessage(msg),
+        onTap: () => _confirmAndDeleteSingle(msg),
       ),
       if (!isRevoked)
         MessageMenuAction(
