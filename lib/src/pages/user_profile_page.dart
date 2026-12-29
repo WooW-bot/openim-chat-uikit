@@ -660,38 +660,106 @@ class _WeChatInputDialogState extends State<_WeChatInputDialog> {
   @override
   Widget build(BuildContext context) {
     final theme = ChatThemeData.of(context);
-    return AlertDialog(
+    return Dialog(
       backgroundColor: theme.surfaceColor,
       surfaceTintColor: Colors.transparent,
-      title: Text(
-        widget.title,
-        style: TextStyle(color: theme.primaryTextColor),
-      ),
-      content: TextField(
-        controller: _ctrl,
-        autofocus: true,
-        style: TextStyle(color: theme.primaryTextColor),
-        decoration: InputDecoration(
-          hintText: widget.hintText,
-          hintStyle: TextStyle(color: theme.hintTextColor),
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(12),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 17,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _ctrl,
+                    autofocus: true,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 15,
+                    ),
+                    decoration: InputDecoration(
+                      hintText: widget.hintText,
+                      hintStyle: TextStyle(
+                        color: theme.hintTextColor,
+                        fontSize: 14,
+                      ),
+                      isDense: true,
+                      filled: true,
+                      fillColor: theme.pageBackground,
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 10,
+                      ),
+                      border: OutlineInputBorder(
+                        borderRadius: BorderRadius.circular(6),
+                        borderSide: BorderSide.none,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            SizedBox(
+              height: 50,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => Navigator.pop(context),
+                      child: Center(
+                        child: Text(
+                          '取消',
+                          style: TextStyle(
+                            color: theme.primaryTextColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  VerticalDivider(
+                    width: 0.5,
+                    thickness: 0.5,
+                    color: theme.dividerColor,
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => Navigator.pop(context, _ctrl.text.trim()),
+                      child: Center(
+                        child: Text(
+                          widget.confirmLabel,
+                          style: TextStyle(
+                            color: theme.primaryColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+          ],
         ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: Text(
-            '取消',
-            style: TextStyle(color: theme.secondaryTextColor),
-          ),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
-          child: Text(
-            widget.confirmLabel,
-            style: TextStyle(color: theme.primaryColor),
-          ),
-        ),
-      ],
     );
   }
 }
