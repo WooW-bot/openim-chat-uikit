@@ -679,23 +679,27 @@ class ChatController extends ChangeNotifier {
     } catch (e, stack) {
       debugPrint('ChatController._uploadAndSendDraft failed: $e\n$stack');
       if (_disposed) return;
-      final failedId = draft.clientMsgID;
-      if (failedId != null && _uploadProgress.remove(failedId) != null) {
-        uploadProgressTick.value++;
-      }
-      _error = e;
-      draft.status = MessageStatus.failed;
-      final raw = e.toString();
-      final lower = raw.toLowerCase();
-      if (lower.contains('mute') || raw.contains('禁言')) {
-        sendErrorNotice.value = '发送失败：当前处于禁言状态';
-      } else if (lower.contains('black') || raw.contains('黑名单')) {
-        sendErrorNotice.value = '发送失败：对方已拒收或存在黑名单限制';
-      } else {
-        sendErrorNotice.value = '发送失败，请点击感叹号重试';
-      }
-      _safeNotify();
+      _handleSendFailure(draft, e);
     }
+  }
+
+  void _handleSendFailure(Message message, Object e) {
+    final failedId = message.clientMsgID;
+    if (failedId != null && _uploadProgress.remove(failedId) != null) {
+      uploadProgressTick.value++;
+    }
+    _error = e;
+    message.status = MessageStatus.failed;
+    final raw = e.toString();
+    final lower = raw.toLowerCase();
+    if (lower.contains('mute') || raw.contains('禁言')) {
+      sendErrorNotice.value = '发送失败：当前处于禁言状态';
+    } else if (lower.contains('black') || raw.contains('黑名单')) {
+      sendErrorNotice.value = '发送失败：对方已拒收或存在黑名单限制';
+    } else {
+      sendErrorNotice.value = '发送失败，请点击感叹号重试';
+    }
+    _safeNotify();
   }
 
   Future<void> revokeMessage(Message message) async {
@@ -751,9 +755,7 @@ class ChatController extends ChangeNotifier {
       _safeNotify();
     } catch (e) {
       if (_disposed) return;
-      _error = e;
-      message.status = MessageStatus.failed;
-      _safeNotify();
+      _handleSendFailure(message, e);
     } finally {
       _endSend();
     }
