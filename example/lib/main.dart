@@ -370,6 +370,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       unawaited(_handleAppResumed());
     } else if (state == AppLifecycleState.paused ||
         state == AppLifecycleState.hidden) {
+      unawaited(_stopVoicePlay());
       unawaited(
         OpenIM.iMManager
             .setAppBackgroundStatus(isBackground: true)
