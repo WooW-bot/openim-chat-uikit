@@ -7,6 +7,7 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../event_bridge.dart';
 import '../theme/chat_theme.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 import 'chat_history_search_page.dart';
 import 'group_members_page.dart';
@@ -236,54 +237,17 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
 
   Future<void> _pickBurnDuration() async {
     if (_busy) return;
-    final theme = ChatThemeData.of(context);
-    final selected = await showModalBottomSheet<int>(
+    final selected = await showWeChatActionSheet<int>(
       context: context,
-      backgroundColor: theme.surfaceColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            Padding(
-              padding: const EdgeInsets.fromLTRB(16, 16, 16, 8),
-              child: Text(
-                '设置消息已读后销毁时间',
-                style: TextStyle(color: theme.secondaryTextColor, fontSize: 13),
-              ),
-            ),
-            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
-            for (final preset in _burnPresets)
-              ListTile(
-                title: Text(
-                  preset.label,
-                  textAlign: TextAlign.center,
-                  style: TextStyle(
-                    color: _burnDuration == preset.seconds
-                        ? theme.primaryColor
-                        : theme.primaryTextColor,
-                    fontSize: 16,
-                    fontWeight: _burnDuration == preset.seconds
-                        ? FontWeight.w500
-                        : FontWeight.w400,
-                  ),
-                ),
-                onTap: () => Navigator.pop(sheetCtx, preset.seconds),
-              ),
-            Container(height: 6, color: theme.pageBackground),
-            ListTile(
-              title: Text(
-                '取消',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: theme.secondaryTextColor, fontSize: 16),
-              ),
-              onTap: () => Navigator.pop(sheetCtx),
-            ),
-          ],
-        ),
-      ),
+      title: '设置消息已读后销毁时间',
+      items: [
+        for (final preset in _burnPresets)
+          WeChatActionSheetItem(
+            label: preset.label,
+            value: preset.seconds,
+            isSelected: _burnDuration == preset.seconds,
+          ),
+      ],
     );
     if (selected == null || selected == _burnDuration || !mounted) return;
     final previous = _burnDuration;
@@ -432,27 +396,27 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   Future<void> _pickJoinVerification() async {
     final gid = widget.conversation.groupID;
     if (gid == null || gid.isEmpty) return;
-    final picked = await showModalBottomSheet<int>(
+    final current = _groupInfo?.needVerification;
+    final picked = await showWeChatActionSheet<int>(
       context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              title: const Text('允许任何人直接加群'),
-              onTap: () => Navigator.pop(sheetCtx, 2),
-            ),
-            ListTile(
-              title: const Text('需要验证（邀请直接进）'),
-              onTap: () => Navigator.pop(sheetCtx, 0),
-            ),
-            ListTile(
-              title: const Text('所有进群均需验证'),
-              onTap: () => Navigator.pop(sheetCtx, 1),
-            ),
-          ],
+      title: '进群验证方式',
+      items: [
+        WeChatActionSheetItem(
+          label: '允许任何人直接加群',
+          value: 2,
+          isSelected: current == 2,
         ),
-      ),
+        WeChatActionSheetItem(
+          label: '需要验证（邀请直接进）',
+          value: 0,
+          isSelected: current == 0,
+        ),
+        WeChatActionSheetItem(
+          label: '所有进群均需验证',
+          value: 1,
+          isSelected: current == 1,
+        ),
+      ],
     );
     if (picked == null) return;
     await OpenIM.iMManager.groupManager.setGroupInfo(

@@ -3,6 +3,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 
 /// WeChat-style personal profile ("我") page.
@@ -46,40 +47,29 @@ class MePage extends StatelessWidget {
     };
   }
 
-  void _pickThemeMode(BuildContext context) {
+  Future<void> _pickThemeMode(BuildContext context) async {
     final cb = onThemeModeChanged;
     if (cb == null) return;
 
-    showModalBottomSheet<void>(
+    final picked = await showWeChatActionSheet<ThemeMode>(
       context: context,
-      builder: (sheetContext) {
-        return SafeArea(
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              for (final mode in const [
-                ThemeMode.system,
-                ThemeMode.light,
-                ThemeMode.dark,
-              ])
-                ListTile(
-                  title: Text(_themeLabel(mode)),
-                  trailing: mode == themeMode
-                      ? Icon(
-                          Icons.check_rounded,
-                          color: ChatThemeData.of(context).primaryColor,
-                        )
-                      : null,
-                  onTap: () {
-                    Navigator.pop(sheetContext);
-                    cb(mode);
-                  },
-                ),
-            ],
+      title: '外观模式',
+      items: [
+        for (final mode in const [
+          ThemeMode.system,
+          ThemeMode.light,
+          ThemeMode.dark,
+        ])
+          WeChatActionSheetItem(
+            label: _themeLabel(mode),
+            value: mode,
+            isSelected: mode == themeMode,
           ),
-        );
-      },
+      ],
     );
+    if (picked != null) {
+      cb(picked);
+    }
   }
 
   Future<void> _confirmLogout(BuildContext context) async {

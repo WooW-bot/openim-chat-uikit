@@ -638,79 +638,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               },
               onSaveImage: _saveImageToGallery,
               onTakePhoto: () async {
-                final isVideo = await showModalBottomSheet<bool>(
+                final isVideo = await showWeChatActionSheet<bool>(
                   context: context,
-                  backgroundColor: Colors.white,
-                  shape: const RoundedRectangleBorder(
-                    borderRadius:
-                        BorderRadius.vertical(top: Radius.circular(12)),
-                  ),
-                  clipBehavior: Clip.antiAlias,
-                  builder: (sheetCtx) => SafeArea(
-                    top: false,
-                    child: Column(
-                      mainAxisSize: MainAxisSize.min,
-                      children: [
-                        InkWell(
-                          onTap: () => Navigator.pop(sheetCtx, false),
-                          child: const SizedBox(
-                            height: 56,
-                            width: double.infinity,
-                            child: Center(
-                              child: Text(
-                                '拍照',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  color: Color(0xFF191919),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        const Divider(
-                          height: 0.5,
-                          thickness: 0.5,
-                          color: Color(0xFFEDEDED),
-                        ),
-                        InkWell(
-                          onTap: () => Navigator.pop(sheetCtx, true),
-                          child: const SizedBox(
-                            height: 56,
-                            width: double.infinity,
-                            child: Center(
-                              child: Text(
-                                '录视频',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  color: Color(0xFF191919),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                        Container(
-                          height: 8,
-                          color: const Color(0xFFF7F7F7),
-                        ),
-                        InkWell(
-                          onTap: () => Navigator.pop(sheetCtx),
-                          child: const SizedBox(
-                            height: 56,
-                            width: double.infinity,
-                            child: Center(
-                              child: Text(
-                                '取消',
-                                style: TextStyle(
-                                  fontSize: 17,
-                                  color: Color(0xFF191919),
-                                ),
-                              ),
-                            ),
-                          ),
-                        ),
-                      ],
-                    ),
-                  ),
+                  items: const [
+                    WeChatActionSheetItem(label: '拍照', value: false),
+                    WeChatActionSheetItem(label: '录视频', value: true),
+                  ],
                 );
                 if (isVideo == null) return null;
                 if (isVideo) {
@@ -891,35 +824,19 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  void _openMeetingSheet() {
-    showModalBottomSheet<void>(
+  Future<void> _openMeetingSheet() async {
+    final action = await showWeChatActionSheet<String>(
       context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: const Icon(Icons.video_call_rounded),
-              title: const Text('发起会议'),
-              subtitle: const Text('生成 9 位会议号，任何人可凭号加入'),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                _promptStartMeeting();
-              },
-            ),
-            ListTile(
-              leading: const Icon(Icons.meeting_room_outlined),
-              title: const Text('加入会议'),
-              subtitle: const Text('输入会议号直接加入'),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                _promptJoinMeeting();
-              },
-            ),
-          ],
-        ),
-      ),
+      items: const [
+        WeChatActionSheetItem(label: '发起会议', value: 'start'),
+        WeChatActionSheetItem(label: '加入会议', value: 'join'),
+      ],
     );
+    if (action == 'start') {
+      _promptStartMeeting();
+    } else if (action == 'join') {
+      _promptJoinMeeting();
+    }
   }
 
   Future<void> _promptStartMeeting() async {
@@ -1541,39 +1458,114 @@ class _TwoFieldDialogState extends State<_TwoFieldDialog> {
 
   @override
   Widget build(BuildContext context) {
-    return AlertDialog(
-      title: Text(widget.title),
-      content: Column(
-        mainAxisSize: MainAxisSize.min,
-        children: [
-          TextField(
-            controller: _firstCtrl,
-            autofocus: true,
-            keyboardType: widget.firstKeyboardType,
-            decoration: InputDecoration(hintText: widget.firstHint),
+    final theme = ChatThemeData.of(context);
+    InputDecoration fieldDecoration(String hint) => InputDecoration(
+          hintText: hint,
+          hintStyle: TextStyle(color: theme.secondaryTextColor, fontSize: 15),
+          filled: true,
+          fillColor: theme.pageBackground,
+          isDense: true,
+          contentPadding:
+              const EdgeInsets.symmetric(horizontal: 12, vertical: 11),
+          border: OutlineInputBorder(
+            borderRadius: BorderRadius.circular(6),
+            borderSide: BorderSide.none,
           ),
-          if (widget.secondHint != null) ...[
-            const SizedBox(height: 8),
-            TextField(
-              controller: _secondCtrl,
-              decoration: InputDecoration(hintText: widget.secondHint),
+        );
+
+    return Dialog(
+      backgroundColor: theme.surfaceColor,
+      surfaceTintColor: Colors.transparent,
+      shape: RoundedRectangleBorder(borderRadius: BorderRadius.circular(12)),
+      clipBehavior: Clip.antiAlias,
+      insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+      child: SingleChildScrollView(
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(24, 24, 24, 18),
+              child: Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Text(
+                    widget.title,
+                    textAlign: TextAlign.center,
+                    style: TextStyle(
+                      fontSize: 17,
+                      fontWeight: FontWeight.w600,
+                      color: theme.primaryTextColor,
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+                  TextField(
+                    controller: _firstCtrl,
+                    autofocus: true,
+                    keyboardType: widget.firstKeyboardType,
+                    style:
+                        TextStyle(fontSize: 15, color: theme.primaryTextColor),
+                    decoration: fieldDecoration(widget.firstHint),
+                  ),
+                  if (widget.secondHint != null) ...[
+                    const SizedBox(height: 10),
+                    TextField(
+                      controller: _secondCtrl,
+                      style: TextStyle(
+                          fontSize: 15, color: theme.primaryTextColor),
+                      decoration: fieldDecoration(widget.secondHint!),
+                    ),
+                  ],
+                ],
+              ),
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            SizedBox(
+              height: 52,
+              child: Row(
+                children: [
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => Navigator.pop(context),
+                      child: Center(
+                        child: Text(
+                          '取消',
+                          style: TextStyle(
+                            fontSize: 16,
+                            color: theme.primaryTextColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                  VerticalDivider(
+                    width: 0.5,
+                    thickness: 0.5,
+                    color: theme.dividerColor,
+                  ),
+                  Expanded(
+                    child: InkWell(
+                      onTap: () => Navigator.pop(context, (
+                        first: _firstCtrl.text.trim(),
+                        second: _secondCtrl.text.trim(),
+                      )),
+                      child: Center(
+                        child: Text(
+                          widget.confirmLabel,
+                          style: TextStyle(
+                            fontSize: 16,
+                            fontWeight: FontWeight.w600,
+                            color: theme.primaryColor,
+                          ),
+                        ),
+                      ),
+                    ),
+                  ),
+                ],
+              ),
             ),
           ],
-        ],
+        ),
       ),
-      actions: [
-        TextButton(
-          onPressed: () => Navigator.pop(context),
-          child: const Text('取消'),
-        ),
-        TextButton(
-          onPressed: () => Navigator.pop(context, (
-            first: _firstCtrl.text.trim(),
-            second: _secondCtrl.text.trim(),
-          )),
-          child: Text(widget.confirmLabel),
-        ),
-      ],
     );
   }
 }

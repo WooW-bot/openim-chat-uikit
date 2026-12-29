@@ -4,6 +4,7 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
 import '../widgets/group_mute_sheet.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 
 /// Full group members list page with optional kick mode for owners/admins.
@@ -118,115 +119,102 @@ class _GroupMembersPageState extends State<GroupMembersPage> {
     final isMuted = (member.muteEndTime ?? 0) >
         DateTime.now().millisecondsSinceEpoch;
 
-    showModalBottomSheet<void>(
-      context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            if (isOwner)
-              ListTile(
-                leading: const Icon(Icons.admin_panel_settings_outlined),
-                title: Text(targetIsAdmin ? '取消管理员' : '设为管理员'),
-                onTap: () async {
-                  Navigator.pop(sheetCtx);
-                  try {
-                    await OpenIM.iMManager.groupManager.setGroupMemberInfo(
-                      groupMembersInfo: SetGroupMemberInfo(
-                        groupID: widget.groupID,
-                        userID: uid,
-                        roleLevel: targetIsAdmin ? 20 : 60,
-                      ),
-                    );
-                    widget.onChanged?.call();
-                    await _load();
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
-                  }
-                },
-              ),
-            if (isOwner || !targetIsAdmin)
-              ListTile(
-                leading: Icon(
-                  isMuted ? Icons.volume_up_outlined : Icons.volume_off_outlined,
-                ),
-                title: Text(isMuted ? '管理禁言 / 解除' : '设置禁言'),
-                onTap: () async {
-                  Navigator.pop(sheetCtx);
-                  final seconds = await showGroupMuteDurationSheet(
-                    context,
-                    displayName: _nameOf(member),
-                    isMuted: isMuted,
-                  );
-                  if (seconds == null || !mounted) return;
-                  try {
-                    await OpenIM.iMManager.groupManager.changeGroupMemberMute(
-                      groupID: widget.groupID,
-                      userID: uid,
-                      seconds: seconds,
-                    );
-                    widget.onChanged?.call();
-                    await _load();
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(
-                        SnackBar(
-                          content: Text(seconds == 0 ? '已解除禁言' : '已设置禁言'),
-                          duration: const Duration(seconds: 2),
-                        ),
-                      );
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
-                  }
-                },
-              ),
-            if (isOwner)
-              ListTile(
-                leading: const Icon(Icons.swap_horiz_rounded),
-                title: const Text('转让群主'),
-                onTap: () async {
-                  Navigator.pop(sheetCtx);
-                  try {
-                    await OpenIM.iMManager.groupManager.transferGroupOwner(
-                      groupID: widget.groupID,
-                      userID: uid,
-                    );
-                    widget.onChanged?.call();
-                    await _load();
-                  } catch (e) {
-                    if (!mounted) return;
-                    ScaffoldMessenger.of(context)
-                      ..hideCurrentSnackBar()
-                      ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
-                  }
-                },
-              ),
-            if (isOwner || !targetIsAdmin)
-              ListTile(
-                leading: Icon(
-                  Icons.person_remove_outlined,
-                  color: ChatThemeData.of(context).dangerColor,
-                ),
-                title: Text(
-                  '移出群聊',
-                  style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-                ),
-                onTap: () {
-                  Navigator.pop(sheetCtx);
-                  _confirmKick(member);
-                },
-              ),
-          ],
+    final items = <WeChatActionSheetItem<String>>[
+      if (isOwner)
+        WeChatActionSheetItem(
+          label: targetIsAdmin ? '取消管理员' : '设为管理员',
+          value: 'admin',
         ),
-      ),
-    );
+      if (isOwner || !targetIsAdmin)
+        WeChatActionSheetItem(
+          label: isMuted ? '管理禁言 / 解除' : '设置禁言',
+          value: 'mute',
+        ),
+      if (isOwner)
+        const WeChatActionSheetItem(
+          label: '转让群主',
+          value: 'transfer',
+        ),
+      if (isOwner || !targetIsAdmin)
+        const WeChatActionSheetItem(
+          label: '移出群聊',
+          value: 'kick',
+          isDestructive: true,
+        ),
+    ];
+    if (items.isEmpty) return;
+
+    showWeChatActionSheet<String>(
+      context: context,
+      title: _nameOf(member),
+      items: items,
+    ).then((action) async {
+      if (action == null || !mounted) return;
+      if (action == 'admin') {
+        try {
+          await OpenIM.iMManager.groupManager.setGroupMemberInfo(
+            groupMembersInfo: SetGroupMemberInfo(
+              groupID: widget.groupID,
+              userID: uid,
+              roleLevel: targetIsAdmin ? 20 : 60,
+            ),
+          );
+          widget.onChanged?.call();
+          await _load();
+        } catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+        }
+      } else if (action == 'mute') {
+        final seconds = await showGroupMuteDurationSheet(
+          context,
+          displayName: _nameOf(member),
+          isMuted: isMuted,
+        );
+        if (seconds == null || !mounted) return;
+        try {
+          await OpenIM.iMManager.groupManager.changeGroupMemberMute(
+            groupID: widget.groupID,
+            userID: uid,
+            seconds: seconds,
+          );
+          widget.onChanged?.call();
+          await _load();
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(
+              SnackBar(
+                content: Text(seconds == 0 ? '已解除禁言' : '已设置禁言'),
+                duration: const Duration(seconds: 2),
+              ),
+            );
+        } catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+        }
+      } else if (action == 'transfer') {
+        try {
+          await OpenIM.iMManager.groupManager.transferGroupOwner(
+            groupID: widget.groupID,
+            userID: uid,
+          );
+          widget.onChanged?.call();
+          await _load();
+        } catch (e) {
+          if (!mounted) return;
+          ScaffoldMessenger.of(context)
+            ..hideCurrentSnackBar()
+            ..showSnackBar(SnackBar(content: Text('操作失败: $e')));
+        }
+      } else if (action == 'kick') {
+        _confirmKick(member);
+      }
+    });
   }
 
   static String _nameOf(GroupMembersInfo m) {

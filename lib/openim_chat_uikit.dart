@@ -31,4 +31,5 @@ export 'src/utils/notification_handler.dart';
 export 'src/widgets/chat_input_bar.dart';
 export 'src/widgets/message_bubble.dart';
 export 'src/widgets/unread_badge.dart';
+export 'src/widgets/wechat_action_sheet.dart';
 export 'src/widgets/wechat_avatar.dart';
