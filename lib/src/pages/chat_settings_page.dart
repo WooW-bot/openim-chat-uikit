@@ -158,7 +158,9 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
         count: 10,
       );
       if (!mounted) return;
-      setState(() => _members = list);
+      final sorted = [...list]
+        ..sort((a, b) => (b.roleLevel ?? 0).compareTo(a.roleLevel ?? 0));
+      setState(() => _members = sorted);
     } catch (_) {}
   }
 
@@ -781,11 +783,47 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                             child: Column(
                               mainAxisSize: MainAxisSize.min,
                               children: [
-                                WeChatAvatar(
-                                  url: m.faceURL,
-                                  name: m.nickname ?? m.userID,
-                                  size: 46,
-                                  radius: 6,
+                                Stack(
+                                  clipBehavior: Clip.none,
+                                  alignment: Alignment.bottomCenter,
+                                  children: [
+                                    WeChatAvatar(
+                                      url: m.faceURL,
+                                      name: m.nickname ?? m.userID,
+                                      size: 46,
+                                      radius: 6,
+                                    ),
+                                    if (m.roleLevel == 100 || m.roleLevel == 60)
+                                      Positioned(
+                                        bottom: -2,
+                                        child: Container(
+                                          padding: const EdgeInsets.symmetric(
+                                            horizontal: 4,
+                                            vertical: 1,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: m.roleLevel == 100
+                                                ? const Color(0xFFFA9D3B)
+                                                : const Color(0xFF10AEFF),
+                                            borderRadius:
+                                                BorderRadius.circular(3),
+                                            border: Border.all(
+                                              color: theme.surfaceColor,
+                                              width: 0.8,
+                                            ),
+                                          ),
+                                          child: Text(
+                                            m.roleLevel == 100 ? '群主' : '管理员',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 8.5,
+                                              height: 1.1,
+                                              fontWeight: FontWeight.w500,
+                                            ),
+                                          ),
+                                        ),
+                                      ),
+                                  ],
                                 ),
                                 const SizedBox(height: 4),
                                 Text(
