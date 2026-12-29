@@ -544,12 +544,35 @@ class _ChatInputBarState extends State<ChatInputBar> {
     );
   }
 
+  static const int _maxRecordSeconds = 60;
+
+  void _finishRecording({required bool cancelled}) {
+    _recordPressToken++;
+    if (!_recording) return;
+    _removeRecordOverlay();
+    if (mounted) {
+      setState(() {
+        _recording = false;
+        _cancelRecording = false;
+      });
+    } else {
+      _recording = false;
+      _cancelRecording = false;
+    }
+    widget.onRecordStop?.call(cancelled);
+  }
+
   void _showRecordOverlay() {
     _removeRecordOverlay();
     _recordCancelNotifier.value = false;
     _recordSeconds.value = 0;
     _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
-      _recordSeconds.value += 1;
+      final next = _recordSeconds.value + 1;
+      if (next >= _maxRecordSeconds) {
+        _finishRecording(cancelled: _cancelRecording);
+        return;
+      }
+      _recordSeconds.value = next;
     });
     final overlay = Overlay.maybeOf(context, rootOverlay: true);
     if (overlay == null) return;
@@ -557,6 +580,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
       builder: (_) => _WeChatVoiceRecordOverlay(
         cancelNotifier: _recordCancelNotifier,
         secondsNotifier: _recordSeconds,
+        maxSeconds: _maxRecordSeconds,
       ),
     );
     overlay.insert(_recordOverlay!);
@@ -613,27 +637,8 @@ class _ChatInputBarState extends State<ChatInputBar> {
           setState(() => _cancelRecording = shouldCancel);
         }
       },
-      onLongPressEnd: (_) {
-        _recordPressToken++;
-        if (!_recording) return;
-        final cancelled = _cancelRecording;
-        _removeRecordOverlay();
-        setState(() {
-          _recording = false;
-          _cancelRecording = false;
-        });
-        widget.onRecordStop?.call(cancelled);
-      },
-      onLongPressCancel: () {
-        _recordPressToken++;
-        if (!_recording) return;
-        _removeRecordOverlay();
-        setState(() {
-          _recording = false;
-          _cancelRecording = false;
-        });
-        widget.onRecordStop?.call(true);
-      },
+      onLongPressEnd: (_) => _finishRecording(cancelled: _cancelRecording),
+      onLongPressCancel: () => _finishRecording(cancelled: true),
       child: Container(
         height: 36,
         decoration: BoxDecoration(
@@ -782,10 +787,12 @@ class _WeChatVoiceRecordOverlay extends StatefulWidget {
   const _WeChatVoiceRecordOverlay({
     required this.cancelNotifier,
     required this.secondsNotifier,
+    required this.maxSeconds,
   });
 
   final ValueNotifier<bool> cancelNotifier;
   final ValueNotifier<int> secondsNotifier;
+  final int maxSeconds;
 
   @override
   State<_WeChatVoiceRecordOverlay> createState() =>
@@ -842,16 +849,23 @@ class _WeChatVoiceRecordOverlayState extends State<_WeChatVoiceRecordOverlay>
                       ValueListenableBuilder<int>(
                         valueListenable: widget.secondsNotifier,
                         builder: (_, secs, __) {
+                          final remaining = widget.maxSeconds - secs;
+                          final nearLimit = !cancelled && remaining <= 10;
                           final mm = (secs ~/ 60).toString().padLeft(2, '0');
                           final ss = (secs % 60).toString().padLeft(2, '0');
+                          final label = cancelled
+                              ? '松开取消发送'
+                              : (nearLimit ? '还可以说 $remaining 秒' : '$mm:$ss');
                           return Padding(
                             padding: const EdgeInsets.only(bottom: 10),
                             child: Text(
-                              cancelled ? '松开取消发送' : '$mm:$ss',
+                              label,
                               style: TextStyle(
                                 color: cancelled
                                     ? const Color(0xFFFFB5B5)
-                                    : Colors.white.withValues(alpha: 0.88),
+                                    : (nearLimit
+                                        ? const Color(0xFFFFD666)
+                                        : Colors.white.withValues(alpha: 0.88)),
                                 fontSize: 14,
                                 fontWeight: FontWeight.w500,
                                 letterSpacing: 0.5,
@@ -923,7 +937,7 @@ class _WeChatVoiceRecordOverlayState extends State<_WeChatVoiceRecordOverlay>
                     mainAxisSize: MainAxisSize.min,
                     children: [
                       Text(
-                        cancelled ? '上滑取消' : '松开 发送',
+                        cancelled ? '松开 取消' : '松开 发送',
                         style: TextStyle(
                           color: cancelled
                               ? const Color(0xFFFFB5B5)
