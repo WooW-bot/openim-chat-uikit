@@ -16,6 +16,9 @@ dependencies:
   openim_chat_uikit_live:
     path: ../packages/openim_chat_uikit_live
   image_picker: ^1.1.2
+  wechat_assets_picker: ^9.4.0
+  video_player: ^2.9.2
+  fc_native_video_thumbnail: ^0.17.2
   flutter_image_compress: ^2.4.0
   file_picker: ^10.3.2
   record: ^6.1.2

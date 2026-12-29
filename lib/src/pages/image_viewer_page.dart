@@ -2,6 +2,7 @@ import 'dart:io';
 
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../utils/image_path_resolver.dart';
 
@@ -107,6 +108,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
   @override
   void initState() {
     super.initState();
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.immersiveSticky);
     _currentIndex = widget.initialIndex.clamp(0, widget.items.length - 1);
     _pageController = ExtendedPageController(
       initialPage: _currentIndex,
@@ -120,6 +122,7 @@ class _ImageViewerPageState extends State<ImageViewerPage>
 
   @override
   void dispose() {
+    SystemChrome.setEnabledSystemUIMode(SystemUiMode.edgeToEdge);
     if (_doubleTapListener != null) {
       _doubleTapAnimation?.removeListener(_doubleTapListener!);
     }
@@ -194,46 +197,52 @@ class _ImageViewerPageState extends State<ImageViewerPage>
                   return image;
                 },
               ),
-              SafeArea(
-                child: Padding(
-                  padding: const EdgeInsets.symmetric(horizontal: 8),
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.spaceBetween,
-                    children: [
-                      if (widget.items.length > 1)
-                        Padding(
-                          padding: const EdgeInsets.only(left: 12),
-                          child: Text(
-                            '${_currentIndex + 1} / ${widget.items.length}',
-                            style: const TextStyle(
-                              color: Colors.white,
-                              fontSize: 15,
-                              fontWeight: FontWeight.w500,
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: SafeArea(
+                  top: false,
+                  child: Padding(
+                    padding: const EdgeInsets.fromLTRB(16, 0, 16, 16),
+                    child: Row(
+                      children: [
+                        _ViewerCircleButton(
+                          icon: Icons.close_rounded,
+                          tooltip: '关闭',
+                          onPressed: () => Navigator.of(context).pop(),
+                        ),
+                        const Spacer(),
+                        if (widget.items.length > 1)
+                          Container(
+                            padding: const EdgeInsets.symmetric(
+                              horizontal: 12,
+                              vertical: 6,
                             ),
-                          ),
-                        )
-                      else
-                        const SizedBox.shrink(),
-                      Row(
-                        mainAxisSize: MainAxisSize.min,
-                        children: [
-                          if (widget.onSaveImage != null)
-                            IconButton(
-                              tooltip: '保存图片',
-                              icon: const Icon(
-                                Icons.download_rounded,
+                            decoration: BoxDecoration(
+                              color: const Color(0x73000000),
+                              borderRadius: BorderRadius.circular(16),
+                            ),
+                            child: Text(
+                              '${_currentIndex + 1} / ${widget.items.length}',
+                              style: const TextStyle(
                                 color: Colors.white,
+                                fontSize: 13,
+                                fontWeight: FontWeight.w500,
                               ),
-                              onPressed: () =>
-                                  widget.onSaveImage!(currentItem),
                             ),
-                          IconButton(
-                            icon: const Icon(Icons.close, color: Colors.white),
-                            onPressed: () => Navigator.of(context).pop(),
                           ),
-                        ],
-                      ),
-                    ],
+                        const Spacer(),
+                        if (widget.onSaveImage != null)
+                          _ViewerCircleButton(
+                            icon: Icons.download_rounded,
+                            tooltip: '保存图片',
+                            onPressed: () => widget.onSaveImage!(currentItem),
+                          )
+                        else
+                          const SizedBox(width: 40),
+                      ],
+                    ),
                   ),
                 ),
               ),
@@ -358,5 +367,31 @@ class _ImageViewerPageState extends State<ImageViewerPage>
     }
 
     return _buildNetworkImage(item, cacheWidth);
+  }
+}
+
+class _ViewerCircleButton extends StatelessWidget {
+  const _ViewerCircleButton({
+    required this.icon,
+    required this.tooltip,
+    required this.onPressed,
+  });
+
+  final IconData icon;
+  final String tooltip;
+  final VoidCallback onPressed;
+
+  @override
+  Widget build(BuildContext context) {
+    return Material(
+      color: const Color(0x73000000),
+      shape: const CircleBorder(),
+      clipBehavior: Clip.antiAlias,
+      child: IconButton(
+        tooltip: tooltip,
+        icon: Icon(icon, color: Colors.white, size: 22),
+        onPressed: onPressed,
+      ),
+    );
   }
 }

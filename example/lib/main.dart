@@ -12,13 +12,17 @@ import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 import 'package:openim_chat_uikit_live/openim_chat_uikit_live.dart';
-import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
+import 'package:fc_native_video_thumbnail/fc_native_video_thumbnail.dart';
 import 'package:url_launcher/url_launcher.dart';
+import 'package:video_player/video_player.dart';
+import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import 'im_bootstrap.dart';
 import 'login_page.dart';
 import 'session_store.dart';
+import 'video_player_page.dart';
+import 'wechat_image_picker.dart';
 
 Future<void> main() async {
   WidgetsFlutterBinding.ensureInitialized();
@@ -452,10 +456,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   /// Bakes EXIF orientation into pixel data and strips EXIF so servers/peers
   /// that ignore EXIF (or resize without rotating) render upright images.
   Future<String> _normalizeImage(String path) async {
-    if (path.toLowerCase().endsWith('.gif')) return path;
+    final lower = path.toLowerCase();
+    if (lower.endsWith('.gif')) return path;
+    final isPng = lower.endsWith('.png');
     try {
+      final ext = isPng ? 'png' : 'jpg';
       final outPath =
-          '${Directory.systemTemp.path}/norm_${DateTime.now().millisecondsSinceEpoch}_${_imgCounter++}.jpg';
+          '${Directory.systemTemp.path}/norm_${DateTime.now().millisecondsSinceEpoch}_${_imgCounter++}.$ext';
       final result = await FlutterImageCompress.compressAndGetFile(
         path,
         outPath,
@@ -464,7 +471,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         minHeight: 1920,
         autoCorrectionAngle: true,
         keepExif: false,
-        format: CompressFormat.jpeg,
+        format: isPng ? CompressFormat.png : CompressFormat.jpeg,
       );
       return result?.path ?? path;
     } catch (e) {
@@ -482,20 +489,75 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _saveImageToDocuments(ImageViewerItem item) async {
+  Future<({String snapshotPath, int duration})> _extractVideoMeta(
+    String videoPath,
+  ) async {
+    String snapshotPath = '';
+    int duration = 0;
     try {
-      final dir = await getApplicationDocumentsDirectory();
-      final saveDir = Directory('${dir.path}/saved_images');
-      if (!saveDir.existsSync()) {
-        saveDir.createSync(recursive: true);
+      final dest =
+          '${Directory.systemTemp.path}/vthumb_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final ok = await FcNativeVideoThumbnail().getVideoThumbnail(
+        srcFile: videoPath,
+        destFile: dest,
+        width: 480,
+        height: 480,
+        format: 'jpeg',
+        quality: 75,
+      );
+      if (ok && File(dest).existsSync()) {
+        snapshotPath = dest;
       }
-      final name = 'img_${DateTime.now().millisecondsSinceEpoch}.jpg';
-      final dest = File('${saveDir.path}/$name');
+    } catch (e) {
+      debugPrint('video thumbnail failed: $e');
+    }
+    try {
+      final ctrl = VideoPlayerController.file(File(videoPath));
+      try {
+        await ctrl.initialize();
+        duration = ctrl.value.duration.inSeconds;
+      } finally {
+        await ctrl.dispose();
+      }
+    } catch (e) {
+      debugPrint('video duration read failed: $e');
+    }
+    return (snapshotPath: snapshotPath, duration: duration);
+  }
+
+  Future<void> _saveImageToGallery(ImageViewerItem item) async {
+    try {
+      const requestOption = PermissionRequestOption(
+        androidPermission: AndroidPermission(
+          type: RequestType.image,
+          mediaLocation: false,
+        ),
+      );
+      final permission = await PhotoManager.requestPermissionExtend(
+        requestOption: requestOption,
+      );
+      if (!permission.hasAccess) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: const Text('需要相册权限才能保存图片'),
+              action: SnackBarAction(
+                label: '去设置',
+                onPressed: PhotoManager.openSetting,
+              ),
+            ),
+          );
+        return;
+      }
+
+      final Uint8List bytes;
       final localPath = item.localPath;
       if (localPath != null &&
           localPath.isNotEmpty &&
           File(localPath).existsSync()) {
-        await File(localPath).copy(dest.path);
+        bytes = await File(localPath).readAsBytes();
       } else if (item.url.isNotEmpty) {
         final client = HttpClient()
           ..connectionTimeout = const Duration(seconds: 15);
@@ -505,21 +567,23 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           if (res.statusCode != HttpStatus.ok) {
             throw HttpException('HTTP ${res.statusCode}');
           }
-          final bytes = await consolidateHttpClientResponseBytes(res);
-          await dest.writeAsBytes(bytes);
+          bytes = await consolidateHttpClientResponseBytes(res);
         } finally {
           client.close();
         }
       } else {
         throw StateError('no image source');
       }
+
+      final name = 'img_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      await PhotoManager.editor.saveImage(bytes, filename: name);
       if (!mounted) return;
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          SnackBar(
-            content: Text('已保存图片：$name'),
-            duration: const Duration(seconds: 2),
+          const SnackBar(
+            content: Text('已保存到系统相册'),
+            duration: Duration(seconds: 2),
           ),
         );
     } catch (e) {
@@ -557,43 +621,118 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               initialUnreadCount: initialUnreadCount,
               initialGroupAtType: initialGroupAtType,
               onPickImages: () async {
-                final sendOriginal = await showModalBottomSheet<bool>(
+                final res = await pickWeChatImages(context);
+                if (res == null) return const [];
+                final out = <String>[];
+                for (final asset in res.assets) {
+                  final file =
+                      res.sendOriginal ? await asset.originFile : await asset.file;
+                  if (file == null) continue;
+                  out.add(
+                    res.sendOriginal
+                        ? file.path
+                        : await _normalizeImage(file.path),
+                  );
+                }
+                return out;
+              },
+              onSaveImage: _saveImageToGallery,
+              onTakePhoto: () async {
+                final isVideo = await showModalBottomSheet<bool>(
                   context: context,
+                  backgroundColor: Colors.white,
+                  shape: const RoundedRectangleBorder(
+                    borderRadius:
+                        BorderRadius.vertical(top: Radius.circular(12)),
+                  ),
+                  clipBehavior: Clip.antiAlias,
                   builder: (sheetCtx) => SafeArea(
+                    top: false,
                     child: Column(
                       mainAxisSize: MainAxisSize.min,
                       children: [
-                        ListTile(
-                          leading: const Icon(Icons.photo_library_outlined),
-                          title: const Text('选择图片（压缩）'),
+                        InkWell(
                           onTap: () => Navigator.pop(sheetCtx, false),
+                          child: const SizedBox(
+                            height: 56,
+                            width: double.infinity,
+                            child: Center(
+                              child: Text(
+                                '拍照',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  color: Color(0xFF191919),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        ListTile(
-                          leading: const Icon(Icons.hd_outlined),
-                          title: const Text('发送原图'),
+                        const Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          color: Color(0xFFEDEDED),
+                        ),
+                        InkWell(
                           onTap: () => Navigator.pop(sheetCtx, true),
+                          child: const SizedBox(
+                            height: 56,
+                            width: double.infinity,
+                            child: Center(
+                              child: Text(
+                                '录视频',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  color: Color(0xFF191919),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
-                        ListTile(
-                          title: const Text('取消', textAlign: TextAlign.center),
+                        Container(
+                          height: 8,
+                          color: const Color(0xFFF7F7F7),
+                        ),
+                        InkWell(
                           onTap: () => Navigator.pop(sheetCtx),
+                          child: const SizedBox(
+                            height: 56,
+                            width: double.infinity,
+                            child: Center(
+                              child: Text(
+                                '取消',
+                                style: TextStyle(
+                                  fontSize: 17,
+                                  color: Color(0xFF191919),
+                                ),
+                              ),
+                            ),
+                          ),
                         ),
                       ],
                     ),
                   ),
                 );
-                if (sendOriginal == null) return const [];
-                final picked = sendOriginal
-                    ? await ImagePicker().pickMultiImage()
-                    : await ImagePicker().pickMultiImage(
-                        maxWidth: 1920,
-                        imageQuality: 80,
-                      );
-                return Future.wait(
-                  picked.map((e) => _normalizeImage(e.path)),
-                );
-              },
-              onSaveImage: _saveImageToDocuments,
-              onTakePhoto: () async {
+                if (isVideo == null) return null;
+                if (isVideo) {
+                  final picked = await ImagePicker().pickVideo(
+                    source: ImageSource.camera,
+                    maxDuration: const Duration(minutes: 5),
+                  );
+                  if (picked == null) return null;
+                  final ext = picked.path.contains('.')
+                      ? picked.path.split('.').last.toLowerCase()
+                      : 'mp4';
+                  final meta = await _extractVideoMeta(picked.path);
+                  unawaited(
+                    chatCtrl.sendVideo(
+                      videoPath: picked.path,
+                      videoType: ext,
+                      duration: meta.duration,
+                      snapshotPath: meta.snapshotPath,
+                    ),
+                  );
+                  return null;
+                }
                 final picked = await ImagePicker().pickImage(
                   source: ImageSource.camera,
                   maxWidth: 1920,
@@ -647,7 +786,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onRecordStop: _stopRecording,
               onTapVoice: _toggleVoicePlay,
               onTapFile: (msg) => _openExternalUrl(msg.fileElem?.sourceUrl),
-              onTapVideo: (msg) => _openExternalUrl(msg.videoElem?.videoUrl),
+              onTapVideo: (msg) => VideoPlayerPage.open(
+                context,
+                videoUrl: msg.videoElem?.videoUrl,
+                localPath: msg.videoElem?.videoPath,
+              ),
               onMoreTap: () {
                 final freshInfo = _conversationCtrl.conversations
                         .where((c) => c.conversationID == info.conversationID)

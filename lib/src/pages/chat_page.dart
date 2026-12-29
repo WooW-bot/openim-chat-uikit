@@ -675,10 +675,10 @@ class _ChatPageState extends State<ChatPage> {
                       MessageType.revokeMessageNotification;
                   final quoteTargetId = targetQuoteMsg?.clientMsgID;
                   final isUploadingPic =
-                      msg.contentType == MessageType.picture &&
+                      (msg.contentType == MessageType.picture ||
+                              msg.contentType == MessageType.video) &&
                           msg.status == MessageStatus.sending;
                   Widget buildBubble(int? progress) => MessageBubble(
-                        key: msgId != null ? ValueKey(msgId) : null,
                         message: msg,
                         isSelf: isSelf,
                         isHighlighted:
@@ -823,26 +823,33 @@ class _ChatPageState extends State<ChatPage> {
                         KeyedSubtree(key: _nextAtKey, child: anchoredRow);
                   }
 
-                  if (!showTime) return anchoredRow;
-                  return Column(
-                    mainAxisSize: MainAxisSize.min,
-                    children: [
-                      Padding(
-                        padding: const EdgeInsets.only(top: 12, bottom: 4),
-                        child: Text(
-                          MessageFormatter.formatTime(
-                            msg.sendTime,
-                            showTimeForOlder: true,
-                          ),
-                          style: TextStyle(
-                            color: theme.secondaryTextColor,
-                            fontSize: 11,
-                          ),
-                        ),
-                      ),
-                      anchoredRow,
-                    ],
-                  );
+                  final Widget item = !showTime
+                      ? anchoredRow
+                      : Column(
+                          mainAxisSize: MainAxisSize.min,
+                          children: [
+                            Padding(
+                              padding: const EdgeInsets.only(top: 12, bottom: 4),
+                              child: Text(
+                                MessageFormatter.formatTime(
+                                  msg.sendTime,
+                                  showTimeForOlder: true,
+                                ),
+                                style: TextStyle(
+                                  color: theme.secondaryTextColor,
+                                  fontSize: 11,
+                                ),
+                              ),
+                            ),
+                            anchoredRow,
+                          ],
+                        );
+                  return (msgId != null && msgId.isNotEmpty)
+                      ? KeyedSubtree(
+                          key: ValueKey<String>(msgId),
+                          child: item,
+                        )
+                      : item;
                 }
 
                 final olderCount = messages.length -

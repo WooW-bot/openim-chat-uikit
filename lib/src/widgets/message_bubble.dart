@@ -680,7 +680,38 @@ class MessageBubble extends StatelessWidget {
   Widget _buildVideo(ChatThemeData theme) {
     final elem = message.videoElem;
     final url = elem?.snapshotUrl;
+    final resolvedLocal = ImagePathResolver.resolveExisting(elem?.snapshotPath);
+    final hasUrl = url != null && url.isNotEmpty;
+    final hasLocal = resolvedLocal != null;
     final duration = MessageFormatter.formatDuration(elem?.duration);
+    final isSending = message.status == MessageStatus.sending;
+
+    final Widget cover;
+    if (hasLocal) {
+      cover = Image.file(
+        File(resolvedLocal),
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => hasUrl
+            ? Image.network(
+                url,
+                fit: BoxFit.cover,
+                errorBuilder: (_, __, ___) => const ColoredBox(
+                  color: Color(0xFF222222),
+                ),
+              )
+            : const ColoredBox(color: Color(0xFF222222)),
+      );
+    } else if (hasUrl) {
+      cover = Image.network(
+        url,
+        fit: BoxFit.cover,
+        errorBuilder: (_, __, ___) => const ColoredBox(
+          color: Color(0xFF222222),
+        ),
+      );
+    } else {
+      cover = const ColoredBox(color: Color(0xFF222222));
+    }
 
     return _mediaMargin(
       ClipRRect(
@@ -691,31 +722,55 @@ class MessageBubble extends StatelessWidget {
           child: Stack(
             fit: StackFit.expand,
             children: [
-              (url != null && url.isNotEmpty)
-                  ? Image.network(
-                      url,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => const ColoredBox(
-                        color: Color(0xFF222222),
-                      ),
-                    )
-                  : const ColoredBox(color: Color(0xFF222222)),
-              const ColoredBox(color: Color(0x26000000)),
+              cover,
+              ColoredBox(
+                color: isSending
+                    ? const Color(0x4D000000)
+                    : const Color(0x26000000),
+              ),
               Center(
-                child: Container(
-                  width: 42,
-                  height: 42,
-                  decoration: BoxDecoration(
-                    color: Colors.black.withValues(alpha: 0.45),
-                    shape: BoxShape.circle,
-                    border: Border.all(color: Colors.white70, width: 1.5),
-                  ),
-                  child: const Icon(
-                    Icons.play_arrow_rounded,
-                    color: Colors.white,
-                    size: 28,
-                  ),
-                ),
+                child: isSending
+                    ? Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              value: uploadProgress != null
+                                  ? (uploadProgress! / 100.0).clamp(0.0, 1.0)
+                                  : null,
+                              color: Colors.white,
+                            ),
+                          ),
+                          if (uploadProgress != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '$uploadProgress%',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      )
+                    : Container(
+                        width: 42,
+                        height: 42,
+                        decoration: BoxDecoration(
+                          color: Colors.black.withValues(alpha: 0.45),
+                          shape: BoxShape.circle,
+                          border: Border.all(color: Colors.white70, width: 1.5),
+                        ),
+                        child: const Icon(
+                          Icons.play_arrow_rounded,
+                          color: Colors.white,
+                          size: 28,
+                        ),
+                      ),
               ),
               if (duration.isNotEmpty)
                 Positioned(

@@ -399,7 +399,7 @@ class ChatController extends ChangeNotifier {
   }) async {
     final cleanVideo = videoPath.trim();
     final cleanSnap = snapshotPath.trim();
-    if (_disposed || cleanVideo.isEmpty || cleanSnap.isEmpty) return;
+    if (_disposed || cleanVideo.isEmpty) return;
 
     await _sendDraft(
       () => OpenIM.iMManager.messageManager.createVideoMessageFromFullPath(
