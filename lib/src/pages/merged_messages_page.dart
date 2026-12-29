@@ -436,14 +436,15 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
     bool darkPlaceholder = false,
   }) {
     Widget placeholder({required bool failed}) {
+      if (darkPlaceholder) {
+        return const ColoredBox(color: Color(0xFF1F1F1F));
+      }
       return Material(
         type: MaterialType.transparency,
         child: Container(
           width: 140,
           height: 100,
-          color: darkPlaceholder
-              ? const Color(0xFF1F1F1F)
-              : theme.pageBackground,
+          color: theme.pageBackground,
           alignment: Alignment.center,
           child: failed
               ? Column(
@@ -452,17 +453,13 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
                     Icon(
                       Icons.broken_image_outlined,
                       size: 28,
-                      color: darkPlaceholder
-                          ? Colors.white54
-                          : theme.hintTextColor,
+                      color: theme.hintTextColor,
                     ),
                     const SizedBox(height: 4),
                     Text(
                       '图片加载失败',
                       style: TextStyle(
-                        color: darkPlaceholder
-                            ? Colors.white54
-                            : theme.hintTextColor,
+                        color: theme.hintTextColor,
                         fontSize: 11,
                       ),
                     ),
@@ -473,9 +470,7 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
                   height: 20,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: darkPlaceholder
-                        ? Colors.white54
-                        : theme.hintTextColor,
+                    color: theme.hintTextColor,
                   ),
                 ),
         ),

@@ -1749,6 +1749,7 @@ class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
 
   bool _loading = false;
   bool _hasMore = true;
+  int _rawOffset = 0;
   String _query = '';
 
   @override
@@ -1779,10 +1780,11 @@ class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
     try {
       final page = await OpenIM.iMManager.conversationManager
           .getConversationListSplit(
-        offset: _conversations.length,
+        offset: _rawOffset,
         count: _pageSize,
       );
       if (!mounted) return;
+      _rawOffset += page.length;
       setState(() {
         final seen = _conversations.map((c) => c.conversationID).toSet();
         for (final c in page) {
@@ -1793,6 +1795,9 @@ class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
         _hasMore = page.length >= _pageSize;
         _loading = false;
       });
+      if (_query.trim().isNotEmpty && _filtered.isEmpty && _hasMore) {
+        await _loadMore();
+      }
     } catch (_) {
       if (!mounted) return;
       setState(() => _loading = false);
@@ -1815,12 +1820,15 @@ class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
     final items = _filtered;
     final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
 
+    final screenH = MediaQuery.sizeOf(context).height;
+    final availableH = (screenH - viewInsetsBottom).clamp(220.0, screenH);
+
     return Padding(
       padding: EdgeInsets.only(bottom: viewInsetsBottom),
       child: SafeArea(
         child: ConstrainedBox(
           constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+            maxHeight: availableH * 0.78,
           ),
           child: Column(
             mainAxisSize: MainAxisSize.min,
@@ -1839,7 +1847,12 @@ class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
                 padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
                 child: TextField(
                   controller: _searchCtrl,
-                  onChanged: (v) => setState(() => _query = v),
+                  onChanged: (v) {
+                    setState(() => _query = v);
+                    if (v.trim().isNotEmpty && _filtered.isEmpty && _hasMore) {
+                      _loadMore();
+                    }
+                  },
                   style: TextStyle(
                     color: theme.primaryTextColor,
                     fontSize: 14,
