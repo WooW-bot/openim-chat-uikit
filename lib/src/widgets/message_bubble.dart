@@ -555,6 +555,9 @@ class MessageBubble extends StatelessWidget {
             cacheWidth: cacheWidth,
             gaplessPlayback: true,
             clearMemoryCacheIfFailed: true,
+            timeLimit: const Duration(seconds: 6),
+            retries: 1,
+            timeRetry: const Duration(milliseconds: 500),
             loadStateChanged: (state) {
               if (state.extendedImageLoadState == LoadState.completed) {
                 return null;
@@ -576,6 +579,9 @@ class MessageBubble extends StatelessWidget {
         gaplessPlayback: true,
         clearMemoryCacheIfFailed: true,
         handleLoadingProgress: true,
+        timeLimit: const Duration(seconds: 6),
+        retries: 1,
+        timeRetry: const Duration(milliseconds: 500),
         loadStateChanged: (state) {
           switch (state.extendedImageLoadState) {
             case LoadState.loading:
@@ -1067,11 +1073,31 @@ class MessageBubble extends StatelessWidget {
   }
 
   Widget _mediaPlaceholder(ChatThemeData theme, IconData icon, double height) {
+    final isBroken = icon == Icons.broken_image_outlined;
     return Container(
       height: height,
-      color: theme.dividerColor.withValues(alpha: 0.55),
+      color: theme.dividerColor.withValues(alpha: 0.45),
       child: Center(
-        child: Icon(icon, color: theme.secondaryTextColor, size: 32),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              icon,
+              color: theme.secondaryTextColor.withValues(alpha: 0.8),
+              size: 36,
+            ),
+            if (isBroken) ...[
+              const SizedBox(height: 6),
+              Text(
+                '图片加载失败',
+                style: TextStyle(
+                  color: theme.secondaryTextColor.withValues(alpha: 0.85),
+                  fontSize: 12,
+                ),
+              ),
+            ],
+          ],
+        ),
       ),
     );
   }
