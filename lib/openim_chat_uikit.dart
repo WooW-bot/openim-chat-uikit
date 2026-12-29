@@ -15,6 +15,7 @@ export 'src/pages/contacts_page.dart';
 export 'src/pages/conversation_list_page.dart';
 export 'src/pages/create_group_page.dart';
 export 'src/pages/edit_profile_page.dart';
+export 'src/pages/forward_target_page.dart';
 export 'src/pages/friend_requests_page.dart';
 export 'src/pages/global_search_page.dart';
 export 'src/pages/group_list_page.dart';

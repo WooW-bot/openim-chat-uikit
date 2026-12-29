@@ -89,12 +89,65 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
     return second?.trim() ?? '';
   }
 
+  String _formatDateRangeLabel() {
+    final times = _messages
+        .map((m) => m.sendTime ?? 0)
+        .where((t) => t > 0)
+        .toList()
+      ..sort();
+    if (times.isEmpty) return '';
+    String fmt(int ms) {
+      final dt = DateTime.fromMillisecondsSinceEpoch(ms);
+      return '${dt.year}年${dt.month}月${dt.day}日';
+    }
+
+    final first = fmt(times.first);
+    final last = fmt(times.last);
+    return first == last ? first : '$first - $last';
+  }
+
+  Widget _buildDateRangeHeader(ChatThemeData theme, String label) {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(24, 14, 24, 6),
+      child: Row(
+        children: [
+          Expanded(
+            child: Divider(
+              height: 0.5,
+              thickness: 0.5,
+              color: theme.dividerColor,
+            ),
+          ),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12),
+            child: Text(
+              label,
+              style: TextStyle(
+                color: theme.secondaryTextColor,
+                fontSize: 12,
+              ),
+            ),
+          ),
+          Expanded(
+            child: Divider(
+              height: 0.5,
+              thickness: 0.5,
+              color: theme.dividerColor,
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
   @override
   Widget build(BuildContext context) {
     final theme = ChatThemeData.of(context);
     final title = widget.mergeElem.title?.trim().isNotEmpty == true
         ? widget.mergeElem.title!
         : '聊天记录';
+    final dateRange = _formatDateRangeLabel();
+    final hasHeader = dateRange.isNotEmpty;
 
     return Scaffold(
       backgroundColor: theme.surfaceColor,
@@ -129,14 +182,20 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
             )
           : ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: _messages.length,
-              separatorBuilder: (_, __) => Divider(
-                height: 0.5,
-                thickness: 0.5,
-                indent: 64,
-                color: theme.dividerColor,
-              ),
-              itemBuilder: (context, index) {
+              itemCount: _messages.length + (hasHeader ? 1 : 0),
+              separatorBuilder: (_, idx) => hasHeader && idx == 0
+                  ? const SizedBox.shrink()
+                  : Divider(
+                      height: 0.5,
+                      thickness: 0.5,
+                      indent: 64,
+                      color: theme.dividerColor,
+                    ),
+              itemBuilder: (context, rawIndex) {
+                if (hasHeader && rawIndex == 0) {
+                  return _buildDateRangeHeader(theme, dateRange);
+                }
+                final index = hasHeader ? rawIndex - 1 : rawIndex;
                 final msg = _messages[index];
                 final sender = msg.senderNickname?.trim().isNotEmpty == true
                     ? msg.senderNickname!
