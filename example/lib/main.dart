@@ -250,7 +250,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
     _playerStateSub = _player.playerStateStream.listen((state) {
-      if (state.processingState == ProcessingState.completed) {
+      if (state.processingState == ProcessingState.completed &&
+          _playingVoiceId.value != null) {
         _playingVoiceId.value = null;
       }
     });
@@ -485,8 +486,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     try {
       await _player.stop();
       if (token != _voicePlayToken) return;
-      if (local != null && local.isNotEmpty && await File(local).exists()) {
-        if (token != _voicePlayToken) return;
+      final localExists =
+          local != null && local.isNotEmpty && await File(local).exists();
+      debugPrint(
+        '[VoicePlay] id=$id local=$local exists=$localExists remote=$remote',
+      );
+      if (token != _voicePlayToken) return;
+      if (localExists) {
         await _player.setFilePath(local);
       } else if (remote != null && remote.isNotEmpty) {
         await _player.setUrl(remote);
@@ -505,6 +511,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         return;
       }
       if (token != _voicePlayToken) return;
+      _playingVoiceId.value = id;
       await _player.play();
     } catch (e) {
       if (token == _voicePlayToken) _playingVoiceId.value = null;
