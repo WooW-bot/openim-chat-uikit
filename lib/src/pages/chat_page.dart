@@ -43,6 +43,7 @@ class ChatPage extends StatefulWidget {
     this.onVoiceTap,
     this.onRecordStart,
     this.onRecordStop,
+    this.onRecordCheckPermission,
     this.onEmojiTap,
     this.onMoreTap,
     this.onTapVideo,
@@ -89,6 +90,8 @@ class ChatPage extends StatefulWidget {
   final Future<void> Function()? onRecordStart;
   final Future<({String path, int duration})?> Function(bool cancelled)?
       onRecordStop;
+  /// Optional async permission check before showing the recording overlay.
+  final Future<bool> Function()? onRecordCheckPermission;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onMoreTap;
   final ValueChanged<Message>? onTapVideo;
@@ -1123,6 +1126,7 @@ class _ChatPageState extends State<ChatPage> {
                       onVideoCallTap: widget.onVideoCallTap,
                       onMeetingTap: widget.onMeetingTap,
                       onVoiceTap: widget.onVoiceTap,
+                      onRecordCheckPermission: widget.onRecordCheckPermission,
                       onRecordStart: widget.onRecordStart != null
                           ? () => widget.onRecordStart!()
                           : null,

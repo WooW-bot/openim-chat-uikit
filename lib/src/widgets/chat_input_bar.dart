@@ -33,6 +33,7 @@ class ChatInputBar extends StatefulWidget {
     this.onVoiceTap,
     this.onRecordStart,
     this.onRecordStop,
+    this.onRecordCheckPermission,
     this.onEmojiTap,
     this.onAtTyped,
     this.quotingText,
@@ -58,6 +59,9 @@ class ChatInputBar extends StatefulWidget {
   final VoidCallback? onVoiceTap;
   final VoidCallback? onRecordStart;
   final ValueChanged<bool>? onRecordStop;
+  /// Optional async permission check run before showing the recording overlay.
+  /// Return `false` to abort recording without showing the HUD.
+  final Future<bool> Function()? onRecordCheckPermission;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onAtTyped;
   final String? quotingText;
@@ -93,6 +97,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
   bool _voiceMode = false;
   bool _recording = false;
   bool _cancelRecording = false;
+  int _recordPressToken = 0;
   OverlayEntry? _recordOverlay;
   final ValueNotifier<bool> _recordCancelNotifier = ValueNotifier<bool>(false);
   final ValueNotifier<int> _recordSeconds = ValueNotifier<int>(0);
@@ -585,7 +590,12 @@ class _ChatInputBarState extends State<ChatInputBar> {
             ),
           );
       },
-      onLongPressStart: (_) {
+      onLongPressStart: (_) async {
+        final token = ++_recordPressToken;
+        if (widget.onRecordCheckPermission != null) {
+          final allowed = await widget.onRecordCheckPermission!();
+          if (!mounted || token != _recordPressToken || !allowed) return;
+        }
         HapticFeedback.lightImpact();
         setState(() {
           _recording = true;
@@ -595,6 +605,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         widget.onRecordStart?.call();
       },
       onLongPressMoveUpdate: (details) {
+        if (!_recording) return;
         final shouldCancel = details.localOffsetFromOrigin.dy < -50;
         if (shouldCancel != _cancelRecording) {
           HapticFeedback.selectionClick();
@@ -603,6 +614,8 @@ class _ChatInputBarState extends State<ChatInputBar> {
         }
       },
       onLongPressEnd: (_) {
+        _recordPressToken++;
+        if (!_recording) return;
         final cancelled = _cancelRecording;
         _removeRecordOverlay();
         setState(() {
@@ -612,6 +625,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         widget.onRecordStop?.call(cancelled);
       },
       onLongPressCancel: () {
+        _recordPressToken++;
         if (!_recording) return;
         _removeRecordOverlay();
         setState(() {

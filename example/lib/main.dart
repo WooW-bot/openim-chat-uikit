@@ -393,23 +393,22 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     super.dispose();
   }
 
-  Future<void> _startRecording() async {
+  Future<bool> _checkRecordPermission() async {
     final granted = await _recorder.hasPermission();
-    if (!granted) {
-      _recordingPath = null;
-      _recordStartedAt = null;
-      if (mounted) {
-        ScaffoldMessenger.maybeOf(context)
-          ?..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(
-              content: Text('未获得麦克风权限，请在系统设置中开启'),
-              duration: Duration(seconds: 2),
-            ),
-          );
-      }
-      return;
+    if (!granted && mounted) {
+      ScaffoldMessenger.maybeOf(context)
+        ?..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('未获得麦克风权限，请在系统设置中开启'),
+            duration: Duration(seconds: 2),
+          ),
+        );
     }
+    return granted;
+  }
+
+  Future<void> _startRecording() async {
     final path =
         '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
     _recordingPath = path;
@@ -422,8 +421,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
 
   Future<({String path, int duration})?> _stopRecording(bool cancelled) async {
     final startedAt = _recordStartedAt;
+    final recordedPath = _recordingPath;
+    if (startedAt == null && recordedPath == null) return null;
     _recordStartedAt = null;
-    final path = await _recorder.stop() ?? _recordingPath;
+    final path = await _recorder.stop() ?? recordedPath;
     _recordingPath = null;
     if (path == null || path.isEmpty) return null;
 
@@ -744,6 +745,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 );
               },
               onTapLink: _openExternalUrl,
+              onRecordCheckPermission: _checkRecordPermission,
               onRecordStart: _startRecording,
               onRecordStop: _stopRecording,
               onTapVoice: _toggleVoicePlay,
