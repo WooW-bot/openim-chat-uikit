@@ -911,13 +911,6 @@ class _ChatPageState extends State<ChatPage> {
                         delegate: SliverChildBuilderDelegate(
                           (context, index) => buildMessageItem(split - 1 - index),
                           childCount: split,
-                          findChildIndexCallback: (key) {
-                            if (key is! ValueKey<String>) return null;
-                            final msgIdx = messages
-                                .indexWhere((m) => m.clientMsgID == key.value);
-                            if (msgIdx < 0 || msgIdx >= split) return null;
-                            return split - 1 - msgIdx;
-                          },
                         ),
                       ),
                     ),
@@ -943,13 +936,6 @@ class _ChatPageState extends State<ChatPage> {
                               );
                             }
                             return buildMessageItem(msgIndex);
-                          },
-                          findChildIndexCallback: (key) {
-                            if (key is! ValueKey<String>) return null;
-                            final msgIdx = messages
-                                .indexWhere((m) => m.clientMsgID == key.value);
-                            if (msgIdx < split) return null;
-                            return msgIdx - split;
                           },
                           childCount: olderCount,
                         ),
