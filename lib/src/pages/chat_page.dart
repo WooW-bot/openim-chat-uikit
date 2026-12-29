@@ -1517,8 +1517,10 @@ class _ChatPageState extends State<ChatPage> {
     String previewSummary = MessageFormatter.bubbleText(msg);
     if (msg.contentType == MessageType.card) {
       final cardName = msg.cardElem?.nickname?.trim() ?? '';
-      if (cardName.isNotEmpty) {
-        previewSummary = '[名片] $cardName';
+      final cardId = msg.cardElem?.userID?.trim() ?? '';
+      final label = cardName.isNotEmpty ? cardName : cardId;
+      if (label.isNotEmpty) {
+        previewSummary = '[名片] $label';
       }
     }
     final target = await _pickForwardTarget(
