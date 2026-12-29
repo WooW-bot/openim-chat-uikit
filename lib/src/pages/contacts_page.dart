@@ -6,6 +6,7 @@ import '../controllers/contacts_controller.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/unread_badge.dart';
 import '../widgets/wechat_avatar.dart';
+import '../widgets/wechat_icon.dart';
 
 /// WeChat-style contacts page with:
 /// - optional search bar and `+` add button
@@ -318,7 +319,7 @@ class _ContactsPageState extends State<ContactsPage> {
             builder: (_, count, __) => _entryRow(
               theme: theme,
               color: const Color(0xFFFA9D3B),
-              icon: Icons.person_add_rounded,
+              svgIcon: 'contacts_new_friend',
               label: '新的朋友',
               badgeCount: count,
               onTap: widget.onTapNewFriends!,
@@ -339,7 +340,7 @@ class _ContactsPageState extends State<ContactsPage> {
           _entryRow(
             theme: theme,
             color: const Color(0xFF10AEFF),
-            icon: Icons.group_add_rounded,
+            svgIcon: 'contacts_group_notice',
             label: '群通知',
             onTap: widget.onTapGroupRequests!,
           ),
@@ -357,7 +358,7 @@ class _ContactsPageState extends State<ContactsPage> {
           _entryRow(
             theme: theme,
             color: theme.primaryColor,
-            icon: Icons.group_rounded,
+            svgIcon: 'contacts_group',
             label: '群聊',
             onTap: widget.onTapGroups!,
           ),
@@ -368,7 +369,7 @@ class _ContactsPageState extends State<ContactsPage> {
   Widget _entryRow({
     required ChatThemeData theme,
     required Color color,
-    required IconData icon,
+    required String svgIcon,
     required String label,
     int badgeCount = 0,
     required VoidCallback onTap,
@@ -390,7 +391,8 @@ class _ContactsPageState extends State<ContactsPage> {
                     color: color,
                     borderRadius: BorderRadius.circular(5),
                   ),
-                  child: Icon(icon, color: Colors.white, size: 22),
+                  alignment: Alignment.center,
+                  child: WeChatIcon(svgIcon, color: Colors.white, size: 22),
                 ),
                 const SizedBox(width: 12),
                 Expanded(

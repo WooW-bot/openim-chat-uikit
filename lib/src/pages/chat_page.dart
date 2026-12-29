@@ -1797,36 +1797,36 @@ class _ChatPageState extends State<ChatPage> {
     final actions = <MessageMenuAction>[
       if (copyText != null && copyText.isNotEmpty)
         MessageMenuAction(
-          icon: Icons.copy_outlined,
+          svgIcon: 'action_copy',
           label: '复制',
           onTap: () => Clipboard.setData(ClipboardData(text: copyText)),
         ),
       if (!isRevoked && msg.status == MessageStatus.succeeded)
         MessageMenuAction(
-          icon: Icons.shortcut_outlined,
+          svgIcon: 'action_forward',
           label: '转发',
           onTap: () => _forwardSingleMessage(msg),
         ),
       MessageMenuAction(
-        icon: Icons.delete_outline,
+        svgIcon: 'action_delete',
         label: '删除',
         onTap: () => _confirmAndDeleteSingle(msg),
       ),
       if (!isRevoked)
         MessageMenuAction(
-          icon: Icons.checklist_outlined,
+          svgIcon: 'action_multi_select',
           label: '多选',
           onTap: () => _enterSelectMode(msg),
         ),
       if (!isRevoked)
         MessageMenuAction(
-          icon: Icons.format_quote_outlined,
+          svgIcon: 'action_quote',
           label: '引用',
           onTap: () => widget.controller.setQuoteMessage(msg),
         ),
       if (canRevoke)
         MessageMenuAction(
-          icon: Icons.undo_outlined,
+          svgIcon: 'action_revoke',
           label: '撤回',
           onTap: () => _revokeMessage(msg),
         ),

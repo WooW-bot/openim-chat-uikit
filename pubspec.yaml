@@ -13,6 +13,7 @@ dependencies:
   extended_image: ^10.0.1
   flutter_openim_sdk_rust:
     path: ../openim-sdk-flutter-rust
+  flutter_svg: ^2.0.17
   lpinyin: ^2.0.3
   path_provider: ^2.1.0
 
@@ -23,3 +24,5 @@ dev_dependencies:
 
 flutter:
   uses-material-design: true
+  assets:
+    - assets/icons/

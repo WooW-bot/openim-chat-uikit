@@ -1,14 +1,18 @@
 import 'package:flutter/material.dart';
 
+import 'wechat_icon.dart';
+
 /// A single action item displayed inside the WeChat-style dark floating menu.
 class MessageMenuAction {
   const MessageMenuAction({
-    required this.icon,
+    this.icon,
+    this.svgIcon,
     required this.label,
     required this.onTap,
   });
 
-  final IconData icon;
+  final IconData? icon;
+  final String? svgIcon;
   final String label;
   final VoidCallback onTap;
 }
@@ -247,7 +251,9 @@ class _MenuGridItem extends StatelessWidget {
         child: Column(
           mainAxisAlignment: MainAxisAlignment.center,
           children: [
-            Icon(action.icon, size: 22, color: Colors.white),
+            action.svgIcon != null
+                ? WeChatIcon(action.svgIcon!, size: 22, color: Colors.white)
+                : Icon(action.icon, size: 22, color: Colors.white),
             const SizedBox(height: 5),
             Text(
               action.label,

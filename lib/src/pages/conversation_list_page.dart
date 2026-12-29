@@ -7,6 +7,7 @@ import '../theme/chat_theme.dart';
 import '../utils/message_formatter.dart';
 import '../widgets/unread_badge.dart';
 import '../widgets/wechat_avatar.dart';
+import '../widgets/wechat_icon.dart';
 
 /// WeChat-style conversation list page with live search and swipe actions
 /// (`置顶/取消置顶`, `标为已读`, `删除`).
@@ -135,8 +136,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                 borderRadius: BorderRadius.circular(6),
               ),
               offset: const Offset(-6, 46),
-              icon: Icon(
-                Icons.add_circle_outline_rounded,
+              icon: WeChatIcon(
+                'input_add',
                 color: theme.primaryTextColor,
                 size: 24,
               ),
@@ -165,8 +166,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     value: 'friend',
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.person_add_rounded,
+                        WeChatIcon(
+                          'menu_add_friend',
                           color: Colors.white,
                           size: 20,
                         ),
@@ -183,8 +184,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     value: 'join_group',
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.group_add_rounded,
+                        WeChatIcon(
+                          'menu_group_chat',
                           color: Colors.white,
                           size: 20,
                         ),
@@ -201,8 +202,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     value: 'group',
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.chat_bubble_rounded,
+                        WeChatIcon(
+                          'menu_chat',
                           color: Colors.white,
                           size: 20,
                         ),
@@ -219,8 +220,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     value: 'meeting',
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.video_call_rounded,
+                        WeChatIcon(
+                          'menu_meeting',
                           color: Colors.white,
                           size: 20,
                         ),
@@ -237,8 +238,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     value: 'scan',
                     child: Row(
                       children: [
-                        Icon(
-                          Icons.qr_code_scanner_rounded,
+                        WeChatIcon(
+                          'menu_scan',
                           color: Colors.white,
                           size: 20,
                         ),
@@ -781,8 +782,8 @@ class _ConversationTile extends StatelessWidget {
                             if (isMuted)
                               Padding(
                                 padding: const EdgeInsets.only(left: 6),
-                                child: Icon(
-                                  Icons.notifications_off_outlined,
+                                child: WeChatIcon(
+                                  'conv_muted',
                                   size: 14,
                                   color: theme.hintTextColor,
                                 ),

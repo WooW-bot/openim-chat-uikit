@@ -4,6 +4,7 @@ import 'package:flutter/material.dart';
 
 import '../theme/chat_theme.dart';
 import 'wechat_action_sheet.dart';
+import 'wechat_icon.dart';
 
 /// WeChat-style `#F7F7F7` bottom input bar with:
 /// - hold-to-talk voice toggle (slide up to cancel)
@@ -225,7 +226,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
     final panelItems = <Widget>[
       if (widget.onPickImage != null)
         _PanelItem(
-          icon: Icons.photo,
+          svgIcon: 'panel_photo',
           label: '照片',
           theme: theme,
           onTap: () {
@@ -235,7 +236,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onTakePhoto != null)
         _PanelItem(
-          icon: Icons.camera_alt,
+          svgIcon: 'panel_camera',
           label: '拍摄',
           theme: theme,
           onTap: () {
@@ -245,7 +246,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onVideoCallTap != null || widget.onVoiceCallTap != null)
         _PanelItem(
-          icon: Icons.videocam_rounded,
+          svgIcon: 'panel_video_call',
           label: widget.onVideoCallTap != null ? '视频通话' : '语音通话',
           theme: theme,
           onTap: () {
@@ -261,7 +262,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onPickLocation != null)
         _PanelItem(
-          icon: Icons.location_on,
+          svgIcon: 'panel_location',
           label: '位置',
           theme: theme,
           onTap: () {
@@ -271,7 +272,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onPickCard != null)
         _PanelItem(
-          icon: Icons.person,
+          svgIcon: 'panel_card',
           label: '个人名片',
           theme: theme,
           onTap: () {
@@ -281,7 +282,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onPickFile != null)
         _PanelItem(
-          icon: Icons.folder,
+          svgIcon: 'panel_file',
           label: '文件',
           theme: theme,
           onTap: () {
@@ -338,12 +339,10 @@ class _ChatInputBarState extends State<ChatInputBar> {
                       child: IconButton(
                         padding: EdgeInsets.zero,
                         onPressed: _toggleVoiceMode,
-                        icon: Icon(
-                          _voiceMode
-                              ? Icons.keyboard_outlined
-                              : Icons.keyboard_voice_outlined,
+                        icon: WeChatIcon(
+                          _voiceMode ? 'input_keyboard' : 'input_voice',
                           color: theme.primaryTextColor,
-                          size: 25,
+                          size: 27,
                         ),
                       ),
                     ),
@@ -399,12 +398,12 @@ class _ChatInputBarState extends State<ChatInputBar> {
                         padding: EdgeInsets.zero,
                         onPressed: widget.onEmojiTap ??
                             () => _togglePanel(_InputPanel.emoji),
-                        icon: Icon(
+                        icon: WeChatIcon(
                           _panel == _InputPanel.emoji
-                              ? Icons.keyboard_outlined
-                              : Icons.sentiment_satisfied_alt_outlined,
+                              ? 'input_keyboard'
+                              : 'input_emoji',
                           color: theme.primaryTextColor,
-                          size: 26,
+                          size: 27,
                         ),
                       ),
                     ),
@@ -416,8 +415,8 @@ class _ChatInputBarState extends State<ChatInputBar> {
                         child: IconButton(
                           padding: EdgeInsets.zero,
                           onPressed: () => _togglePanel(_InputPanel.more),
-                          icon: Icon(
-                            Icons.add_circle_outline_rounded,
+                          icon: WeChatIcon(
+                            'input_add',
                             color: theme.primaryTextColor,
                             size: 27,
                           ),
@@ -666,19 +665,22 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
 class _PanelItem extends StatelessWidget {
   const _PanelItem({
-    required this.icon,
+    this.icon,
+    this.svgIcon,
     required this.label,
     required this.theme,
     required this.onTap,
   });
 
-  final IconData icon;
+  final IconData? icon;
+  final String? svgIcon;
   final String label;
   final ChatThemeData theme;
   final VoidCallback onTap;
 
   @override
   Widget build(BuildContext context) {
+    final tint = theme.primaryTextColor.withValues(alpha: 0.72);
     return GestureDetector(
       onTap: onTap,
       child: Column(
@@ -691,11 +693,10 @@ class _PanelItem extends StatelessWidget {
               color: theme.inputFillColor,
               borderRadius: BorderRadius.circular(14),
             ),
-            child: Icon(
-              icon,
-              color: theme.primaryTextColor.withValues(alpha: 0.72),
-              size: 28,
-            ),
+            alignment: Alignment.center,
+            child: svgIcon != null
+                ? WeChatIcon(svgIcon!, color: tint, size: 28)
+                : Icon(icon, color: tint, size: 28),
           ),
           const SizedBox(height: 8),
           Text(
