@@ -20,8 +20,11 @@ class ContactsController extends ChangeNotifier {
         (info) => _removeById(info.userID),
       );
       _blackDelSub = eventBridge.blackDeleted.listen((_) => load());
-      _appAddSub = eventBridge.friendApplicationAdded.listen((_) {
-        if (!_disposed) friendApplicationCount.value++;
+      _appAddSub = eventBridge.friendApplicationAdded.listen((info) {
+        if (_disposed) return;
+        final selfId = OpenIM.iMManager.userID;
+        if (selfId.isNotEmpty && info.toUserID != selfId) return;
+        friendApplicationCount.value++;
       });
     }
   }

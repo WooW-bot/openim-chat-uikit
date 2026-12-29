@@ -32,7 +32,8 @@ class UnreadBadge extends StatelessWidget {
 
     final text = count > 99 ? '99+' : '$count';
     return Container(
-      constraints: const BoxConstraints(minWidth: 18, minHeight: 18),
+      height: 18,
+      constraints: const BoxConstraints(minWidth: 18),
       padding: const EdgeInsets.symmetric(horizontal: 5),
       decoration: BoxDecoration(
         color: theme.dangerColor,
