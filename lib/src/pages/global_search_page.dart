@@ -745,7 +745,7 @@ class _GlobalSearchPageState extends State<GlobalSearchPage> {
         }
         return false;
       case MessageType.card:
-        return hit(msg.cardElem?.nickname);
+        return hit(msg.cardElem?.nickname) || hit(msg.cardElem?.userID);
       case MessageType.location:
         return hit(msg.locationElem?.description);
       case MessageType.custom:

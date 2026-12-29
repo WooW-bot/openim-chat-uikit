@@ -17,11 +17,13 @@ class MergedMessagesPage extends StatefulWidget {
     required this.mergeElem,
     this.onSaveImage,
     this.onTapVideo,
+    this.onTapCard,
   });
 
   final MergeElem mergeElem;
   final ValueChanged<ImageViewerItem>? onSaveImage;
   final ValueChanged<Message>? onTapVideo;
+  final ValueChanged<CardElem>? onTapCard;
 
   @override
   State<MergedMessagesPage> createState() => _MergedMessagesPageState();
@@ -293,6 +295,10 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
       return _buildVideoThumbnail(theme, msg, _videoLocalPaths[index]);
     }
 
+    if (msg.contentType == MessageType.card && msg.cardElem != null) {
+      return _buildContactCard(theme, msg.cardElem!);
+    }
+
     if (msg.contentType == MessageType.merger && msg.mergeElem != null) {
       return _buildNestedMergerCard(context, theme, msg.mergeElem!);
     }
@@ -386,6 +392,68 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
     );
   }
 
+  Widget _buildContactCard(ChatThemeData theme, CardElem elem) {
+    final nick = elem.nickname?.trim() ?? '';
+    final uid = elem.userID?.trim() ?? '';
+    final name = nick.isNotEmpty ? nick : (uid.isNotEmpty ? uid : '未知用户');
+
+    return InkWell(
+      onTap: widget.onTapCard != null ? () => widget.onTapCard!(elem) : null,
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: 210,
+        decoration: BoxDecoration(
+          color: theme.pageBackground,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: theme.dividerColor, width: 0.5),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 10, 10, 8),
+              child: Row(
+                children: [
+                  WeChatAvatar(
+                    url: elem.faceURL,
+                    name: name,
+                    size: 36,
+                    radius: 5,
+                  ),
+                  const SizedBox(width: 10),
+                  Expanded(
+                    child: Text(
+                      name,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.primaryTextColor,
+                        fontSize: 14.5,
+                        fontWeight: FontWeight.w500,
+                      ),
+                    ),
+                  ),
+                ],
+              ),
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 5),
+              child: Text(
+                '个人名片',
+                style: TextStyle(
+                  color: theme.secondaryTextColor,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildNestedMergerCard(
     BuildContext context,
     ChatThemeData theme,
@@ -403,6 +471,7 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
             mergeElem: nested,
             onSaveImage: widget.onSaveImage,
             onTapVideo: widget.onTapVideo,
+            onTapCard: widget.onTapCard,
           ),
         ),
       ),

@@ -1514,8 +1514,15 @@ class _ChatPageState extends State<ChatPage> {
       imgUrl = snap.isNotEmpty ? snap : (src.isNotEmpty ? src : null);
       localPath = msg.pictureElem?.sourcePath;
     }
+    String previewSummary = MessageFormatter.bubbleText(msg);
+    if (msg.contentType == MessageType.card) {
+      final cardName = msg.cardElem?.nickname?.trim() ?? '';
+      if (cardName.isNotEmpty) {
+        previewSummary = '[名片] $cardName';
+      }
+    }
     final target = await _pickForwardTarget(
-      MessageFormatter.bubbleText(msg),
+      previewSummary,
       previewImageUrl: imgUrl,
       previewLocalPath: localPath,
     );
@@ -1664,6 +1671,7 @@ class _ChatPageState extends State<ChatPage> {
                 mergeElem: elem,
                 onSaveImage: widget.onSaveImage,
                 onTapVideo: widget.onTapVideo,
+                onTapCard: widget.onTapCard,
               ),
             ),
           );

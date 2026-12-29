@@ -690,7 +690,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                   : null,
               onTapMeeting: _openMeetingFromMessage,
               onTapCard: (card) {
-                final uid = card.userID ?? '';
+                final uid = (card.userID ?? '').trim();
                 if (uid.isEmpty) return;
                 _openUserProfile(
                   FriendInfo(
