@@ -1,6 +1,9 @@
+import 'dart:async';
 import 'dart:convert';
+import 'dart:math' as math;
 
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 
 import '../theme/chat_theme.dart';
 import 'wechat_action_sheet.dart';
@@ -90,6 +93,10 @@ class _ChatInputBarState extends State<ChatInputBar> {
   bool _voiceMode = false;
   bool _recording = false;
   bool _cancelRecording = false;
+  OverlayEntry? _recordOverlay;
+  final ValueNotifier<bool> _recordCancelNotifier = ValueNotifier<bool>(false);
+  final ValueNotifier<int> _recordSeconds = ValueNotifier<int>(0);
+  Timer? _recordTimer;
   String _prevText = '';
   _InputPanel _panel = _InputPanel.none;
 
@@ -213,6 +220,9 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
   @override
   void dispose() {
+    _removeRecordOverlay();
+    _recordCancelNotifier.dispose();
+    _recordSeconds.dispose();
     _controller.removeListener(_handleTextChanged);
     _focusNode.removeListener(_handleFocusChanged);
     if (_ownsController) _controller.dispose();
@@ -529,6 +539,31 @@ class _ChatInputBarState extends State<ChatInputBar> {
     );
   }
 
+  void _showRecordOverlay() {
+    _removeRecordOverlay();
+    _recordCancelNotifier.value = false;
+    _recordSeconds.value = 0;
+    _recordTimer = Timer.periodic(const Duration(seconds: 1), (_) {
+      _recordSeconds.value += 1;
+    });
+    final overlay = Overlay.maybeOf(context, rootOverlay: true);
+    if (overlay == null) return;
+    _recordOverlay = OverlayEntry(
+      builder: (_) => _WeChatVoiceRecordOverlay(
+        cancelNotifier: _recordCancelNotifier,
+        secondsNotifier: _recordSeconds,
+      ),
+    );
+    overlay.insert(_recordOverlay!);
+  }
+
+  void _removeRecordOverlay() {
+    _recordTimer?.cancel();
+    _recordTimer = null;
+    _recordOverlay?.remove();
+    _recordOverlay = null;
+  }
+
   Widget _buildHoldToTalk(ChatThemeData theme) {
     final bgColor = _recording
         ? (_cancelRecording
@@ -541,20 +576,25 @@ class _ChatInputBarState extends State<ChatInputBar> {
 
     return GestureDetector(
       onLongPressStart: (_) {
+        HapticFeedback.lightImpact();
         setState(() {
           _recording = true;
           _cancelRecording = false;
         });
+        _showRecordOverlay();
         widget.onRecordStart?.call();
       },
       onLongPressMoveUpdate: (details) {
         final shouldCancel = details.localOffsetFromOrigin.dy < -50;
         if (shouldCancel != _cancelRecording) {
+          HapticFeedback.selectionClick();
+          _recordCancelNotifier.value = shouldCancel;
           setState(() => _cancelRecording = shouldCancel);
         }
       },
       onLongPressEnd: (_) {
         final cancelled = _cancelRecording;
+        _removeRecordOverlay();
         setState(() {
           _recording = false;
           _cancelRecording = false;
@@ -563,6 +603,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
       },
       onLongPressCancel: () {
         if (!_recording) return;
+        _removeRecordOverlay();
         setState(() {
           _recording = false;
           _cancelRecording = false;
@@ -707,4 +748,239 @@ class _PanelItem extends StatelessWidget {
       ),
     );
   }
+}
+
+/// WeChat-style full-screen voice recording HUD overlay:
+/// - dark translucent backdrop
+/// - green rounded waveform bubble (turns red when dragged up to cancel)
+/// - live recording timer & curved bottom "松开 发送" tray
+class _WeChatVoiceRecordOverlay extends StatefulWidget {
+  const _WeChatVoiceRecordOverlay({
+    required this.cancelNotifier,
+    required this.secondsNotifier,
+  });
+
+  final ValueNotifier<bool> cancelNotifier;
+  final ValueNotifier<int> secondsNotifier;
+
+  @override
+  State<_WeChatVoiceRecordOverlay> createState() =>
+      _WeChatVoiceRecordOverlayState();
+}
+
+class _WeChatVoiceRecordOverlayState extends State<_WeChatVoiceRecordOverlay>
+    with SingleTickerProviderStateMixin {
+  late final AnimationController _waveCtrl;
+
+  @override
+  void initState() {
+    super.initState();
+    _waveCtrl = AnimationController(
+      vsync: this,
+      duration: const Duration(milliseconds: 900),
+    )..repeat();
+  }
+
+  @override
+  void dispose() {
+    _waveCtrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final bottomPadding = MediaQuery.paddingOf(context).bottom;
+    return IgnorePointer(
+      child: Material(
+        color: Colors.transparent,
+        child: ValueListenableBuilder<bool>(
+          valueListenable: widget.cancelNotifier,
+          builder: (context, cancelled, _) {
+            final bubbleColor = cancelled
+                ? const Color(0xFFFA5151)
+                : const Color(0xFF95EC69);
+            final barColor = cancelled
+                ? Colors.white
+                : const Color(0xFF1F2B1A).withValues(alpha: 0.72);
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                // Dark translucent scrim
+                ColoredBox(
+                  color: Colors.black.withValues(alpha: 0.48),
+                ),
+                // Centered speech bubble + waveform
+                Align(
+                  alignment: const Alignment(0, 0.25),
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      ValueListenableBuilder<int>(
+                        valueListenable: widget.secondsNotifier,
+                        builder: (_, secs, __) {
+                          final mm = (secs ~/ 60).toString().padLeft(2, '0');
+                          final ss = (secs % 60).toString().padLeft(2, '0');
+                          return Padding(
+                            padding: const EdgeInsets.only(bottom: 10),
+                            child: Text(
+                              cancelled ? '松开取消发送' : '$mm:$ss',
+                              style: TextStyle(
+                                color: cancelled
+                                    ? const Color(0xFFFFB5B5)
+                                    : Colors.white.withValues(alpha: 0.88),
+                                fontSize: 14,
+                                fontWeight: FontWeight.w500,
+                                letterSpacing: 0.5,
+                              ),
+                            ),
+                          );
+                        },
+                      ),
+                      Container(
+                        width: cancelled ? 120 : 186,
+                        height: 68,
+                        decoration: BoxDecoration(
+                          color: bubbleColor,
+                          borderRadius: BorderRadius.circular(14),
+                          boxShadow: [
+                            BoxShadow(
+                              color: Colors.black.withValues(alpha: 0.18),
+                              blurRadius: 16,
+                              offset: const Offset(0, 6),
+                            ),
+                          ],
+                        ),
+                        alignment: Alignment.center,
+                        child: cancelled
+                            ? const Icon(
+                                Icons.close_rounded,
+                                color: Colors.white,
+                                size: 32,
+                              )
+                            : AnimatedBuilder(
+                                animation: _waveCtrl,
+                                builder: (_, __) => Row(
+                                  mainAxisSize: MainAxisSize.min,
+                                  children: List.generate(13, (i) {
+                                    final phase =
+                                        (_waveCtrl.value * 2 * math.pi) +
+                                            i * 0.55;
+                                    final centerWeight =
+                                        1.0 - ((i - 6).abs() / 7.5);
+                                    final h = 6.0 +
+                                        (math.sin(phase).abs() * 18.0 + 4.0) *
+                                            centerWeight;
+                                    return Container(
+                                      width: 3,
+                                      height: h,
+                                      margin: const EdgeInsets.symmetric(
+                                        horizontal: 2.5,
+                                      ),
+                                      decoration: BoxDecoration(
+                                        color: barColor,
+                                        borderRadius: BorderRadius.circular(2),
+                                      ),
+                                    );
+                                  }),
+                                ),
+                              ),
+                      ),
+                      CustomPaint(
+                        size: const Size(18, 9),
+                        painter: _BubbleTailPainter(color: bubbleColor),
+                      ),
+                    ],
+                  ),
+                ),
+                // Bottom WeChat curved arc tray
+                Align(
+                  alignment: Alignment.bottomCenter,
+                  child: Column(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Text(
+                        cancelled ? '上滑取消' : '松开 发送',
+                        style: TextStyle(
+                          color: cancelled
+                              ? const Color(0xFFFFB5B5)
+                              : Colors.white.withValues(alpha: 0.9),
+                          fontSize: 13.5,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 12),
+                      CustomPaint(
+                        size: Size(
+                          MediaQuery.sizeOf(context).width,
+                          112 + bottomPadding,
+                        ),
+                        painter: _VoiceArcTrayPainter(
+                          color: cancelled
+                              ? const Color(0xFF2B2B2B).withValues(alpha: 0.85)
+                              : const Color(0xFFEDEDED),
+                        ),
+                        child: SizedBox(
+                          width: double.infinity,
+                          height: 112 + bottomPadding,
+                          child: Padding(
+                            padding: EdgeInsets.only(bottom: bottomPadding),
+                            child: Center(
+                              child: WeChatIcon(
+                                'input_voice',
+                                size: 28,
+                                color: cancelled
+                                    ? Colors.white.withValues(alpha: 0.45)
+                                    : const Color(0xFF555555),
+                              ),
+                            ),
+                          ),
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            );
+          },
+        ),
+      ),
+    );
+  }
+}
+
+class _BubbleTailPainter extends CustomPainter {
+  const _BubbleTailPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 0)
+      ..lineTo(size.width, 0)
+      ..lineTo(size.width / 2, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _BubbleTailPainter old) => old.color != color;
+}
+
+class _VoiceArcTrayPainter extends CustomPainter {
+  const _VoiceArcTrayPainter({required this.color});
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final path = Path()
+      ..moveTo(0, 34)
+      ..quadraticBezierTo(size.width / 2, -20, size.width, 34)
+      ..lineTo(size.width, size.height)
+      ..lineTo(0, size.height)
+      ..close();
+    canvas.drawPath(path, Paint()..color = color);
+  }
+
+  @override
+  bool shouldRepaint(covariant _VoiceArcTrayPainter old) => old.color != color;
 }
