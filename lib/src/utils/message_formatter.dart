@@ -289,6 +289,8 @@ class MessageFormatter {
         return formatAtText(msg);
       case MessageType.quote:
         return msg.quoteElem?.text ?? '';
+      case MessageType.picture:
+        return '[图片]';
       case MessageType.voice:
         return '[语音]';
       case MessageType.video:
