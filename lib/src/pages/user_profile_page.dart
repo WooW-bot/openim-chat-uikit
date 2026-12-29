@@ -5,11 +5,13 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import '../controllers/contacts_controller.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/group_mute_sheet.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 
-/// WeChat-style friend profile page with remark editing, blacklist toggle,
-/// optional group-member mute action (when opened from a group chat), messaging,
-/// and delete.
+/// WeChat-style user profile page supporting:
+/// - friends (remark editing, blacklist, optional group mute, messaging, delete)
+/// - non-friends (latest profile fetch + `添加到通讯录` friend request)
+/// - self profile (read-only header, no self-destructive/illegal actions)
 class UserProfilePage extends StatefulWidget {
   const UserProfilePage({
     super.key,
@@ -32,18 +34,106 @@ class UserProfilePage extends StatefulWidget {
 
 class _UserProfilePageState extends State<UserProfilePage> {
   late String _remark;
+  late String _nickname;
+  String? _faceURL;
+  bool _isFriend = true;
+  bool _relationChecked = false;
   bool _isBlacklisted = false;
   bool _blacklistBusy = false;
+  bool _addingFriend = false;
   bool _canMuteInGroup = false;
   int _muteEndTime = 0;
   bool _muteBusy = false;
+
+  String get _userID => widget.friend.userID ?? widget.friend.friendUserID ?? '';
+
+  bool get _isSelf => _userID.isNotEmpty && _userID == OpenIM.iMManager.userID;
+
+  String get _displayName {
+    if (_remark.isNotEmpty) return _remark;
+    if (_nickname.isNotEmpty) return _nickname;
+    return ContactsController.displayNameOf(widget.friend);
+  }
 
   @override
   void initState() {
     super.initState();
     _remark = widget.friend.remark?.trim() ?? '';
-    _loadBlacklistStatus();
-    _loadGroupMuteStatus();
+    _nickname = widget.friend.nickname?.trim() ?? '';
+    _faceURL = widget.friend.faceURL;
+
+    if (_isSelf) {
+      final selfInfo = OpenIM.iMManager.userInfo;
+      if ((selfInfo.nickname?.trim() ?? '').isNotEmpty) {
+        _nickname = selfInfo.nickname!.trim();
+      }
+      if ((selfInfo.faceURL?.trim() ?? '').isNotEmpty) {
+        _faceURL = selfInfo.faceURL;
+      }
+      _isFriend = false;
+      _relationChecked = true;
+    } else {
+      _loadRelationAndProfile();
+      _loadBlacklistStatus();
+      _loadGroupMuteStatus();
+    }
+  }
+
+  Future<void> _loadRelationAndProfile() async {
+    if (_userID.isEmpty) {
+      if (mounted) setState(() => _relationChecked = true);
+      return;
+    }
+    try {
+      final friends = await OpenIM.iMManager.friendshipManager.getFriendsInfo(
+        userIDList: [_userID],
+        filterBlack: false,
+      );
+      if (!mounted) return;
+      if (friends.isNotEmpty) {
+        final f = friends.first;
+        setState(() {
+          _isFriend = true;
+          _relationChecked = true;
+          if ((f.remark?.trim() ?? '').isNotEmpty) {
+            _remark = f.remark!.trim();
+          }
+          if ((f.nickname?.trim() ?? '').isNotEmpty) {
+            _nickname = f.nickname!.trim();
+          }
+          if ((f.faceURL?.trim() ?? '').isNotEmpty) {
+            _faceURL = f.faceURL;
+          }
+        });
+        return;
+      }
+
+      final checks = await OpenIM.iMManager.friendshipManager.checkFriend(
+        userIDList: [_userID],
+      );
+      final isFriend =
+          checks.any((c) => c.userID == _userID && c.result == 1);
+      final users = await OpenIM.iMManager.userManager.getUsersInfo(
+        userIDList: [_userID],
+      );
+      if (!mounted) return;
+      setState(() {
+        _isFriend = isFriend;
+        _relationChecked = true;
+        if (users.isNotEmpty) {
+          final u = users.first;
+          if ((u.nickname?.trim() ?? '').isNotEmpty) {
+            _nickname = u.nickname!.trim();
+          }
+          if ((u.faceURL?.trim() ?? '').isNotEmpty) {
+            _faceURL = u.faceURL;
+          }
+        }
+      });
+    } catch (e) {
+      debugPrint('UserProfilePage._loadRelationAndProfile failed: $e');
+      if (mounted) setState(() => _relationChecked = true);
+    }
   }
 
   Future<void> _loadGroupMuteStatus() async {
@@ -134,25 +224,16 @@ class _UserProfilePageState extends State<UserProfilePage> {
   Future<void> _toggleBlacklist(bool value) async {
     if (_blacklistBusy || _userID.isEmpty) return;
     if (value) {
-      final confirmed = await showDialog<bool>(
+      final confirmed = await showWeChatActionSheet<bool>(
         context: context,
-        builder: (dialogContext) => AlertDialog(
-          title: const Text('加入黑名单'),
-          content: Text('确定将「$_displayName」加入黑名单吗？加入后将不再接收对方的消息。'),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, false),
-              child: const Text('取消'),
-            ),
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext, true),
-              child: Text(
-                '确定',
-                style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-              ),
-            ),
-          ],
-        ),
+        title: '确定将「$_displayName」加入黑名单吗？加入后将不再接收对方的消息。',
+        items: const [
+          WeChatActionSheetItem<bool>(
+            label: '加入黑名单',
+            value: true,
+            isDestructive: true,
+          ),
+        ],
       );
       if (confirmed != true || !mounted) return;
     }
@@ -190,38 +271,118 @@ class _UserProfilePageState extends State<UserProfilePage> {
     }
   }
 
-  String get _userID => widget.friend.userID ?? widget.friend.friendUserID ?? '';
+  Future<void> _sendFriendRequest() async {
+    if (_addingFriend || _userID.isEmpty) return;
+    final ctrl = TextEditingController();
+    final reason = await showDialog<String>(
+      context: context,
+      builder: (dialogContext) {
+        final theme = ChatThemeData.of(dialogContext);
+        return AlertDialog(
+          backgroundColor: theme.surfaceColor,
+          surfaceTintColor: Colors.transparent,
+          title: Text(
+            '申请添加好友',
+            style: TextStyle(color: theme.primaryTextColor),
+          ),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            style: TextStyle(color: theme.primaryTextColor),
+            decoration: InputDecoration(
+              hintText: '验证消息（选填）',
+              hintStyle: TextStyle(color: theme.hintTextColor),
+            ),
+          ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(
+                '取消',
+                style: TextStyle(color: theme.secondaryTextColor),
+              ),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, ctrl.text.trim()),
+              child: Text(
+                '发送',
+                style: TextStyle(color: theme.primaryColor),
+              ),
+            ),
+          ],
+        );
+      },
+    );
+    ctrl.dispose();
+    if (reason == null || !mounted) return;
 
-  String get _displayName {
-    if (_remark.isNotEmpty) return _remark;
-    return ContactsController.displayNameOf(widget.friend);
+    setState(() => _addingFriend = true);
+    try {
+      await OpenIM.iMManager.friendshipManager.addFriend(
+        userID: _userID,
+        reason: reason,
+      );
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('已发送好友申请'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('发送失败: $e')));
+    } finally {
+      if (mounted) setState(() => _addingFriend = false);
+    }
   }
 
   Future<void> _editRemark() async {
     final ctrl = TextEditingController(text: _remark);
     final result = await showDialog<String>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('设置备注'),
-        content: TextField(
-          controller: ctrl,
-          autofocus: true,
-          decoration: const InputDecoration(hintText: '输入备注名'),
-        ),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext),
-            child: const Text('取消'),
+      builder: (dialogContext) {
+        final theme = ChatThemeData.of(dialogContext);
+        return AlertDialog(
+          backgroundColor: theme.surfaceColor,
+          surfaceTintColor: Colors.transparent,
+          title: Text(
+            '设置备注',
+            style: TextStyle(color: theme.primaryTextColor),
           ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, ctrl.text.trim()),
-            child: Text(
-              '保存',
-              style: TextStyle(color: ChatThemeData.of(context).primaryColor),
+          content: TextField(
+            controller: ctrl,
+            autofocus: true,
+            style: TextStyle(color: theme.primaryTextColor),
+            decoration: InputDecoration(
+              hintText: '输入备注名',
+              hintStyle: TextStyle(color: theme.hintTextColor),
             ),
           ),
-        ],
-      ),
+          actions: [
+            TextButton(
+              onPressed: () => Navigator.pop(dialogContext),
+              child: Text(
+                '取消',
+                style: TextStyle(color: theme.secondaryTextColor),
+              ),
+            ),
+            TextButton(
+              onPressed: () =>
+                  Navigator.pop(dialogContext, ctrl.text.trim()),
+              child: Text(
+                '保存',
+                style: TextStyle(color: theme.primaryColor),
+              ),
+            ),
+          ],
+        );
+      },
     );
     ctrl.dispose();
     if (result == null || _userID.isEmpty) return;
@@ -236,25 +397,16 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
   Future<void> _confirmDelete() async {
     if (_userID.isEmpty) return;
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showWeChatActionSheet<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('删除好友'),
-        content: Text('确定删除「$_displayName」吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              '删除',
-              style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-            ),
-          ),
-        ],
-      ),
+      title: '确定删除「$_displayName」吗？',
+      items: const [
+        WeChatActionSheetItem<bool>(
+          label: '删除',
+          value: true,
+          isDestructive: true,
+        ),
+      ],
     );
     if (confirmed != true) return;
 
@@ -266,7 +418,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
   @override
   Widget build(BuildContext context) {
     final theme = ChatThemeData.of(context);
-    final nick = widget.friend.nickname?.trim() ?? '';
+    final nick = _nickname;
 
     return Scaffold(
       backgroundColor: theme.pageBackground,
@@ -285,7 +437,7 @@ class _UserProfilePageState extends State<UserProfilePage> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 WeChatAvatar(
-                  url: widget.friend.faceURL,
+                  url: _faceURL,
                   name: _displayName,
                   size: 64,
                   radius: 6,
@@ -315,25 +467,74 @@ class _UserProfilePageState extends State<UserProfilePage> {
                           ),
                         ),
                       ],
-                      const SizedBox(height: 4),
-                      Text(
-                        'ID: $_userID',
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 13,
+                      if (_userID.isNotEmpty) ...[
+                        const SizedBox(height: 4),
+                        Text(
+                          'ID: $_userID',
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 13,
+                          ),
                         ),
-                      ),
+                      ],
                     ],
                   ),
                 ),
               ],
             ),
           ),
-          const SizedBox(height: 8),
-          Material(
-            color: theme.surfaceColor,
-            child: InkWell(
-              onTap: _editRemark,
+          if (!_isSelf) ...[
+            if (_isFriend) ...[
+              const SizedBox(height: 8),
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: _editRemark,
+                  child: SizedBox(
+                    height: 54,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '设置备注',
+                              style: TextStyle(
+                                color: theme.primaryTextColor,
+                                fontSize: 16,
+                              ),
+                            ),
+                          ),
+                          if (_remark.isNotEmpty)
+                            Text(
+                              _remark,
+                              style: TextStyle(
+                                color: theme.secondaryTextColor,
+                                fontSize: 14,
+                              ),
+                            ),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: theme.hintTextColor,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: theme.dividerColor,
+              ),
+            ] else
+              const SizedBox(height: 8),
+            Material(
+              color: theme.surfaceColor,
               child: SizedBox(
                 height: 54,
                 child: Padding(
@@ -342,163 +543,152 @@ class _UserProfilePageState extends State<UserProfilePage> {
                     children: [
                       Expanded(
                         child: Text(
-                          '设置备注',
+                          '加入黑名单',
                           style: TextStyle(
                             color: theme.primaryTextColor,
                             fontSize: 16,
                           ),
                         ),
                       ),
-                      if (_remark.isNotEmpty)
-                        Text(
-                          _remark,
-                          style: TextStyle(
-                            color: theme.secondaryTextColor,
-                            fontSize: 14,
-                          ),
-                        ),
-                      const SizedBox(width: 4),
-                      Icon(
-                        Icons.chevron_right_rounded,
-                        color: theme.hintTextColor,
-                        size: 20,
+                      CupertinoSwitch(
+                        value: _isBlacklisted,
+                        activeTrackColor: theme.primaryColor,
+                        onChanged: _blacklistBusy ? null : _toggleBlacklist,
                       ),
                     ],
                   ),
                 ),
               ),
             ),
-          ),
-          Divider(
-            height: 0.5,
-            thickness: 0.5,
-            indent: 16,
-            color: theme.dividerColor,
-          ),
-          Material(
-            color: theme.surfaceColor,
-            child: SizedBox(
-              height: 54,
-              child: Padding(
-                padding: const EdgeInsets.symmetric(horizontal: 16),
-                child: Row(
-                  children: [
-                    Expanded(
-                      child: Text(
-                        '加入黑名单',
-                        style: TextStyle(
-                          color: theme.primaryTextColor,
-                          fontSize: 16,
-                        ),
-                      ),
-                    ),
-                    CupertinoSwitch(
-                      value: _isBlacklisted,
-                      activeTrackColor: theme.primaryColor,
-                      onChanged: _blacklistBusy ? null : _toggleBlacklist,
-                    ),
-                  ],
-                ),
+            if (_canMuteInGroup) ...[
+              Divider(
+                height: 0.5,
+                thickness: 0.5,
+                indent: 16,
+                color: theme.dividerColor,
               ),
-            ),
-          ),
-          if (_canMuteInGroup) ...[
-            Divider(
-              height: 0.5,
-              thickness: 0.5,
-              indent: 16,
-              color: theme.dividerColor,
-            ),
-            Material(
-              color: theme.surfaceColor,
-              child: InkWell(
-                onTap: _muteBusy ? null : _editGroupMute,
-                child: SizedBox(
-                  height: 54,
-                  child: Padding(
-                    padding: const EdgeInsets.symmetric(horizontal: 16),
-                    child: Row(
-                      children: [
-                        Expanded(
-                          child: Text(
-                            '设置禁言',
-                            style: TextStyle(
-                              color: theme.primaryTextColor,
-                              fontSize: 16,
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: _muteBusy ? null : _editGroupMute,
+                  child: SizedBox(
+                    height: 54,
+                    child: Padding(
+                      padding: const EdgeInsets.symmetric(horizontal: 16),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: Text(
+                              '设置禁言',
+                              style: TextStyle(
+                                color: theme.primaryTextColor,
+                                fontSize: 16,
+                              ),
                             ),
                           ),
-                        ),
-                        Text(
-                          formatMuteUntilLabel(_muteEndTime) ?? '未禁言',
-                          style: TextStyle(
-                            color: formatMuteUntilLabel(_muteEndTime) != null
-                                ? theme.dangerColor
-                                : theme.secondaryTextColor,
-                            fontSize: 14,
+                          Text(
+                            formatMuteUntilLabel(_muteEndTime) ?? '未禁言',
+                            style: TextStyle(
+                              color: formatMuteUntilLabel(_muteEndTime) != null
+                                  ? theme.dangerColor
+                                  : theme.secondaryTextColor,
+                              fontSize: 14,
+                            ),
                           ),
-                        ),
-                        const SizedBox(width: 4),
+                          const SizedBox(width: 4),
+                          Icon(
+                            Icons.chevron_right_rounded,
+                            color: theme.hintTextColor,
+                            size: 20,
+                          ),
+                        ],
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+            const SizedBox(height: 8),
+            if (_relationChecked && !_isFriend)
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: _addingFriend ? null : _sendFriendRequest,
+                  child: SizedBox(
+                    height: 54,
+                    child: Center(
+                      child: _addingFriend
+                          ? SizedBox(
+                              width: 18,
+                              height: 18,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2,
+                                color: theme.primaryColor,
+                              ),
+                            )
+                          : Text(
+                              '添加到通讯录',
+                              style: TextStyle(
+                                color: theme.primaryColor,
+                                fontSize: 16,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                    ),
+                  ),
+                ),
+              )
+            else if (widget.onSendMessage != null)
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: widget.onSendMessage,
+                  child: SizedBox(
+                    height: 54,
+                    child: Row(
+                      mainAxisAlignment: MainAxisAlignment.center,
+                      children: [
                         Icon(
-                          Icons.chevron_right_rounded,
-                          color: theme.hintTextColor,
+                          Icons.chat_bubble_outline_rounded,
+                          color: theme.primaryColor,
                           size: 20,
+                        ),
+                        const SizedBox(width: 8),
+                        Text(
+                          '发消息',
+                          style: TextStyle(
+                            color: theme.primaryColor,
+                            fontSize: 16,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ],
                     ),
                   ),
                 ),
               ),
-            ),
-          ],
-          const SizedBox(height: 8),
-          if (widget.onSendMessage != null)
-            Material(
-              color: theme.surfaceColor,
-              child: InkWell(
-                onTap: widget.onSendMessage,
-                child: SizedBox(
-                  height: 54,
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(
-                        Icons.chat_bubble_outline_rounded,
-                        color: theme.primaryColor,
-                        size: 20,
-                      ),
-                      const SizedBox(width: 8),
-                      Text(
-                        '发消息',
+            if (_relationChecked && _isFriend) ...[
+              const SizedBox(height: 8),
+              Material(
+                color: theme.surfaceColor,
+                child: InkWell(
+                  onTap: _confirmDelete,
+                  child: SizedBox(
+                    height: 54,
+                    child: Center(
+                      child: Text(
+                        '删除好友',
                         style: TextStyle(
-                          color: theme.primaryColor,
+                          color: theme.dangerColor,
                           fontSize: 16,
-                          fontWeight: FontWeight.w500,
                         ),
                       ),
-                    ],
-                  ),
-                ),
-              ),
-            ),
-          const SizedBox(height: 8),
-          Material(
-            color: theme.surfaceColor,
-            child: InkWell(
-              onTap: _confirmDelete,
-              child: SizedBox(
-                height: 54,
-                child: Center(
-                  child: Text(
-                    '删除好友',
-                    style: TextStyle(
-                      color: theme.dangerColor,
-                      fontSize: 16,
                     ),
                   ),
                 ),
               ),
-            ),
-          ),
+            ],
+          ],
         ],
       ),
     );
