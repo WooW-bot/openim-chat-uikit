@@ -3,6 +3,7 @@ import 'dart:io';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:video_player/video_player.dart';
+import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 /// 微信风格全屏视频播放页（优先本地文件，否则网络流式播放）。
 class VideoPlayerPage extends StatefulWidget {
@@ -38,6 +39,7 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
   VideoPlayerController? _controller;
   Object? _error;
   bool _initialized = false;
+  bool _saving = false;
 
   @override
   void initState() {
@@ -123,6 +125,93 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
       ctrl.pause();
     } else {
       ctrl.play();
+    }
+  }
+
+  Future<void> _saveVideoToGallery() async {
+    if (_saving) return;
+    setState(() => _saving = true);
+    File? tempFile;
+    try {
+      const requestOption = PermissionRequestOption(
+        androidPermission: AndroidPermission(
+          type: RequestType.video,
+          mediaLocation: false,
+        ),
+      );
+      final permission = await PhotoManager.requestPermissionExtend(
+        requestOption: requestOption,
+      );
+      if (!permission.hasAccess) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(
+              content: const Text('需要相册权限才能保存视频'),
+              action: SnackBarAction(
+                label: '去设置',
+                onPressed: PhotoManager.openSetting,
+              ),
+            ),
+          );
+        return;
+      }
+
+      final local = widget.localPath?.trim();
+      final url = widget.videoUrl?.trim();
+      final File targetFile;
+      final name = 'video_${DateTime.now().millisecondsSinceEpoch}.mp4';
+      if (local != null && local.isNotEmpty && File(local).existsSync()) {
+        targetFile = File(local);
+      } else if (url != null && url.isNotEmpty) {
+        tempFile = File('${Directory.systemTemp.path}/$name');
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 15);
+        try {
+          final req = await client.getUrl(Uri.parse(url));
+          final res = await req.close();
+          if (res.statusCode != HttpStatus.ok) {
+            throw HttpException('HTTP ${res.statusCode}');
+          }
+          final sink = tempFile.openWrite();
+          try {
+            await res.pipe(sink);
+          } finally {
+            await sink.close();
+          }
+        } finally {
+          client.close();
+        }
+        targetFile = tempFile;
+      } else {
+        throw StateError('no video source');
+      }
+
+      await PhotoManager.editor.saveVideo(targetFile, title: name);
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('视频已保存到系统相册'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('保存失败: $e')));
+    } finally {
+      if (tempFile != null && tempFile.existsSync()) {
+        try {
+          await tempFile.delete();
+        } catch (_) {}
+      }
+      if (mounted) {
+        setState(() => _saving = false);
+      }
     }
   }
 
@@ -259,7 +348,32 @@ class _VideoPlayerPageState extends State<VideoPlayerPage> {
                           fontSize: 12,
                         ),
                       ),
-                    ],
+                    ] else
+                      const Spacer(),
+                    const SizedBox(width: 12),
+                    Material(
+                      color: const Color(0x73000000),
+                      shape: const CircleBorder(),
+                      clipBehavior: Clip.antiAlias,
+                      child: IconButton(
+                        tooltip: '保存视频',
+                        icon: _saving
+                            ? const SizedBox(
+                                width: 18,
+                                height: 18,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: Colors.white,
+                                ),
+                              )
+                            : const Icon(
+                                Icons.download_rounded,
+                                color: Colors.white,
+                                size: 22,
+                              ),
+                        onPressed: _saving ? null : _saveVideoToGallery,
+                      ),
+                    ),
                   ],
                 ),
               ),
