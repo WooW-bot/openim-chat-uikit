@@ -13,6 +13,7 @@ import '../widgets/message_menu_overlay.dart';
 import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 import '../utils/message_formatter.dart';
+import 'card_picker_page.dart';
 import 'forward_target_page.dart';
 import 'image_viewer_page.dart';
 import 'merged_messages_page.dart';
@@ -1343,39 +1344,9 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
 
-    final friends = await OpenIM.iMManager.friendshipManager.getFriendList();
-    if (!mounted) return;
-    final picked = await showModalBottomSheet<FriendInfo>(
-      context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: friends.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.all(24),
-                child: Text('暂无好友可发送名片', textAlign: TextAlign.center),
-              )
-            : ListView.builder(
-                shrinkWrap: true,
-                itemCount: friends.length,
-                itemBuilder: (_, i) {
-                  final f = friends[i];
-                  final name = f.remark?.trim().isNotEmpty == true
-                      ? f.remark!
-                      : (f.nickname?.trim().isNotEmpty == true
-                          ? f.nickname!
-                          : (f.userID ?? ''));
-                  return ListTile(
-                    leading: WeChatAvatar(
-                      url: f.faceURL,
-                      name: name,
-                      size: 36,
-                      radius: 5,
-                    ),
-                    title: Text(name),
-                    onTap: () => Navigator.pop(sheetCtx, f),
-                  );
-                },
-              ),
-      ),
+    final picked = await CardPickerPage.pick(
+      context,
+      recipientName: widget.title,
     );
     if (picked != null && picked.userID?.isNotEmpty == true) {
       final name = picked.nickname?.trim().isNotEmpty == true

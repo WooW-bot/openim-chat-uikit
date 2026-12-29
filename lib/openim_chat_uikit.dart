@@ -7,6 +7,7 @@ export 'src/event_bridge.dart';
 export 'src/pages/add_contacts_method_page.dart';
 export 'src/pages/add_friend_page.dart';
 export 'src/pages/blacklist_page.dart';
+export 'src/pages/card_picker_page.dart';
 export 'src/pages/chat_history_search_page.dart';
 export 'src/pages/chat_page.dart';
 export 'src/pages/chat_settings_page.dart';
