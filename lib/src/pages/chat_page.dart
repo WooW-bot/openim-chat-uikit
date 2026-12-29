@@ -295,11 +295,16 @@ class _ChatPageState extends State<ChatPage> {
       if (!_scrollController.hasClients) return;
       pos = _scrollController.position;
       final ratio = messages.length > 1 ? idx / (messages.length - 1) : 0.0;
-      final fallback =
-          (pos.maxScrollExtent * ratio).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-      final delta = attempt.isEven ? 240.0 : -240.0;
-      final next = (attempt == 0 ? fallback : pos.pixels + delta * ((attempt + 1) ~/ 2))
+      final fallback = (pos.maxScrollExtent * ratio)
           .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      final delta = switch (attempt) {
+        0 => 0.0,
+        1 => -240.0,
+        2 => 240.0,
+        _ => -480.0,
+      };
+      final next =
+          (fallback + delta).clamp(pos.minScrollExtent, pos.maxScrollExtent);
       _scrollController.jumpTo(next);
     }
   }
