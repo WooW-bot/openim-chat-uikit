@@ -54,7 +54,11 @@ class _CardPickerPageState extends State<CardPickerPage> {
     try {
       final list = await OpenIM.iMManager.friendshipManager.getFriendList();
       if (!mounted) return;
-      list.sort((a, b) => _displayName(a).compareTo(_displayName(b)));
+      list.sort(
+        (a, b) => _displayName(a)
+            .toLowerCase()
+            .compareTo(_displayName(b).toLowerCase()),
+      );
       setState(() {
         _friends
           ..clear()
