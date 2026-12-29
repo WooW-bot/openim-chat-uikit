@@ -1076,6 +1076,13 @@ class ChatController extends ChangeNotifier {
         replacement.isRead = true;
       }
       _messages[idx] = replacement;
+      if (replacement.status == MessageStatus.succeeded) {
+        _messages.sort((a, b) {
+          final timeCmp = (b.sendTime ?? 0).compareTo(a.sendTime ?? 0);
+          if (timeCmp != 0) return timeCmp;
+          return (b.seq ?? 0).compareTo(a.seq ?? 0);
+        });
+      }
     }
   }
 
