@@ -229,6 +229,24 @@ class _ChatPageState extends State<ChatPage> {
     await _scrollToMessageId(target.id, existingCtx: currentCtx);
   }
 
+  double _estimateMessageHeight(Message msg) {
+    final ct = msg.contentType ?? 0;
+    if (ct >= MessageType.notificationBegin) return 36.0;
+    switch (ct) {
+      case MessageType.picture:
+      case MessageType.video:
+        return 220.0;
+      case MessageType.merger:
+      case MessageType.card:
+      case MessageType.location:
+      case MessageType.file:
+      case MessageType.custom:
+        return 120.0;
+      default:
+        return 72.0;
+    }
+  }
+
   Future<void> _scrollToMessageId(
     String targetId, {
     BuildContext? existingCtx,
@@ -246,25 +264,44 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
 
-    final idx = widget.controller.messages
-        .indexWhere((m) => m.clientMsgID == targetId);
+    final messages = widget.controller.messages;
+    final idx = messages.indexWhere((m) => m.clientMsgID == targetId);
     if (idx < 0 || !_scrollController.hasClients) return;
-    final pos = _scrollController.position;
-    final estimated =
-        (idx * 72.0).clamp(pos.minScrollExtent, pos.maxScrollExtent);
-    _scrollController.jumpTo(estimated);
-    WidgetsBinding.instance.addPostFrameCallback((_) {
+
+    var estimated = 0.0;
+    for (var i = 0; i < idx; i++) {
+      estimated += _estimateMessageHeight(messages[i]);
+    }
+    var pos = _scrollController.position;
+    _scrollController.jumpTo(
+      estimated.clamp(pos.minScrollExtent, pos.maxScrollExtent),
+    );
+
+    // Refine proportionally if media bubbles shifted maxScrollExtent after the
+    // first lazy build pass.
+    for (var attempt = 0; attempt < 4; attempt++) {
+      await WidgetsBinding.instance.endOfFrame;
       if (!mounted || _highlightedMsgId != targetId) return;
       final afterCtx = _highlightKey.currentContext;
-      if (afterCtx != null) {
-        Scrollable.ensureVisible(
+      if (afterCtx != null && afterCtx.mounted) {
+        await Scrollable.ensureVisible(
           afterCtx,
           alignment: 0.4,
           duration: const Duration(milliseconds: 220),
           curve: Curves.easeOutCubic,
         );
+        return;
       }
-    });
+      if (!_scrollController.hasClients) return;
+      pos = _scrollController.position;
+      final ratio = messages.length > 1 ? idx / (messages.length - 1) : 0.0;
+      final fallback =
+          (pos.maxScrollExtent * ratio).clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      final delta = attempt.isEven ? 240.0 : -240.0;
+      final next = (attempt == 0 ? fallback : pos.pixels + delta * ((attempt + 1) ~/ 2))
+          .clamp(pos.minScrollExtent, pos.maxScrollExtent);
+      _scrollController.jumpTo(next);
+    }
   }
 
   void _startHighlightTimer(String msgId) {
