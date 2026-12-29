@@ -1379,7 +1379,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 builder: (_, count, __) => Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    const Icon(Icons.chat_bubble_outline_rounded),
+                    const _WeChatTabIcon(
+                      kind: _WeChatTabIconKind.chat,
+                      filled: false,
+                    ),
                     if (count > 0)
                       Positioned(
                         top: -4,
@@ -1394,7 +1397,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 builder: (_, count, __) => Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    const Icon(Icons.chat_bubble_rounded),
+                    const _WeChatTabIcon(
+                      kind: _WeChatTabIconKind.chat,
+                      filled: true,
+                    ),
                     if (count > 0)
                       Positioned(
                         top: -4,
@@ -1412,7 +1418,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 builder: (_, count, __) => Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    const Icon(Icons.contacts_outlined),
+                    const _WeChatTabIcon(
+                      kind: _WeChatTabIconKind.contacts,
+                      filled: false,
+                    ),
                     if (count > 0)
                       Positioned(
                         top: -4,
@@ -1427,7 +1436,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 builder: (_, count, __) => Stack(
                   clipBehavior: Clip.none,
                   children: [
-                    const Icon(Icons.contacts_rounded),
+                    const _WeChatTabIcon(
+                      kind: _WeChatTabIconKind.contacts,
+                      filled: true,
+                    ),
                     if (count > 0)
                       Positioned(
                         top: -4,
@@ -1440,8 +1452,14 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               label: '通讯录',
             ),
             const BottomNavigationBarItem(
-              icon: Icon(Icons.person_outline_rounded),
-              activeIcon: Icon(Icons.person_rounded),
+              icon: _WeChatTabIcon(
+                kind: _WeChatTabIconKind.me,
+                filled: false,
+              ),
+              activeIcon: _WeChatTabIcon(
+                kind: _WeChatTabIconKind.me,
+                filled: true,
+              ),
               label: '我',
             ),
           ],
@@ -1449,6 +1467,169 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       ),
     );
   }
+}
+
+enum _WeChatTabIconKind { chat, contacts, me }
+
+/// Crisp WeChat-style 24x24 bottom tab bar icons (outlined & solid filled).
+class _WeChatTabIcon extends StatelessWidget {
+  const _WeChatTabIcon({
+    required this.kind,
+    required this.filled,
+  });
+
+  final _WeChatTabIconKind kind;
+  final bool filled;
+
+  @override
+  Widget build(BuildContext context) {
+    final color = IconTheme.of(context).color ?? Colors.black87;
+    return SizedBox(
+      width: 24,
+      height: 24,
+      child: CustomPaint(
+        painter: _WeChatTabIconPainter(
+          kind: kind,
+          filled: filled,
+          color: color,
+        ),
+      ),
+    );
+  }
+}
+
+class _WeChatTabIconPainter extends CustomPainter {
+  const _WeChatTabIconPainter({
+    required this.kind,
+    required this.filled,
+    required this.color,
+  });
+
+  final _WeChatTabIconKind kind;
+  final bool filled;
+  final Color color;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final s = size.width / 24.0;
+    canvas.save();
+    canvas.scale(s, s);
+
+    final stroke = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round
+      ..strokeJoin = StrokeJoin.round;
+
+    final fill = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+
+    switch (kind) {
+      case _WeChatTabIconKind.chat:
+        final bubble = Path()
+          ..moveTo(12, 3.5)
+          ..cubicTo(6.75, 3.5, 2.5, 7.05, 2.5, 11.45)
+          ..cubicTo(2.5, 13.7, 3.6, 15.72, 5.4, 17.16)
+          ..lineTo(4.7, 20.5)
+          ..lineTo(8.55, 18.88)
+          ..cubicTo(9.63, 19.22, 10.79, 19.4, 12, 19.4)
+          ..cubicTo(17.25, 19.4, 21.5, 15.85, 21.5, 11.45)
+          ..cubicTo(21.5, 7.05, 17.25, 3.5, 12, 3.5)
+          ..close();
+        canvas.drawPath(bubble, filled ? fill : stroke);
+        break;
+
+      case _WeChatTabIconKind.contacts:
+        final bookRect = RRect.fromRectAndRadius(
+          const Rect.fromLTWH(3.5, 3.2, 15.5, 17.6),
+          const Radius.circular(2.4),
+        );
+        if (filled) {
+          canvas.saveLayer(const Rect.fromLTWH(0, 0, 24, 24), Paint());
+          canvas.drawRRect(bookRect, fill);
+          // Right side index tabs
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              const Rect.fromLTWH(19.0, 6.2, 1.8, 3.0),
+              const Radius.circular(0.8),
+            ),
+            fill,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              const Rect.fromLTWH(19.0, 10.6, 1.8, 3.0),
+              const Radius.circular(0.8),
+            ),
+            fill,
+          );
+          canvas.drawRRect(
+            RRect.fromRectAndRadius(
+              const Rect.fromLTWH(19.0, 15.0, 1.8, 3.0),
+              const Radius.circular(0.8),
+            ),
+            fill,
+          );
+          // Cut out inner person silhouette
+          final clear = Paint()..blendMode = BlendMode.clear;
+          canvas.drawCircle(const Offset(11.25, 9.6), 2.35, clear);
+          final shoulders = Path()
+            ..moveTo(7.1, 16.4)
+            ..cubicTo(7.1, 13.9, 8.95, 12.6, 11.25, 12.6)
+            ..cubicTo(13.55, 12.6, 15.4, 13.9, 15.4, 16.4)
+            ..close();
+          canvas.drawPath(shoulders, clear);
+          canvas.restore();
+        } else {
+          canvas.drawRRect(bookRect, stroke);
+          // Side index ticks
+          canvas.drawLine(const Offset(19.1, 7.6), const Offset(20.9, 7.6), stroke);
+          canvas.drawLine(const Offset(19.1, 12.0), const Offset(20.9, 12.0), stroke);
+          canvas.drawLine(const Offset(19.1, 16.4), const Offset(20.9, 16.4), stroke);
+          // Inner person silhouette
+          canvas.drawCircle(const Offset(11.25, 9.6), 2.15, stroke);
+          final shoulders = Path()
+            ..moveTo(7.5, 16.3)
+            ..cubicTo(7.6, 14.0, 9.25, 12.9, 11.25, 12.9)
+            ..cubicTo(13.25, 12.9, 14.9, 14.0, 15.0, 16.3);
+          canvas.drawPath(shoulders, stroke);
+        }
+        break;
+
+      case _WeChatTabIconKind.me:
+        if (filled) {
+          canvas.drawCircle(const Offset(12, 8.0), 4.0, fill);
+          final body = Path()
+            ..moveTo(4.0, 20.0)
+            ..cubicTo(4.0, 15.6, 7.55, 13.3, 12, 13.3)
+            ..cubicTo(16.45, 13.3, 20.0, 15.6, 20.0, 20.0)
+            ..cubicTo(20.0, 20.45, 19.65, 20.8, 19.2, 20.8)
+            ..lineTo(4.8, 20.8)
+            ..cubicTo(4.35, 20.8, 4.0, 20.45, 4.0, 20.0)
+            ..close();
+          canvas.drawPath(body, fill);
+        } else {
+          canvas.drawCircle(const Offset(12, 8.0), 3.7, stroke);
+          final body = Path()
+            ..moveTo(4.2, 19.8)
+            ..cubicTo(4.2, 15.65, 7.7, 13.5, 12, 13.5)
+            ..cubicTo(16.3, 13.5, 19.8, 15.65, 19.8, 19.8)
+            ..cubicTo(19.8, 20.2, 19.5, 20.5, 19.1, 20.5)
+            ..lineTo(4.9, 20.5)
+            ..cubicTo(4.5, 20.5, 4.2, 20.2, 4.2, 19.8)
+            ..close();
+          canvas.drawPath(body, stroke);
+        }
+        break;
+    }
+
+    canvas.restore();
+  }
+
+  @override
+  bool shouldRepaint(covariant _WeChatTabIconPainter old) =>
+      old.kind != kind || old.filled != filled || old.color != color;
 }
 
 class _TwoFieldDialog extends StatefulWidget {
