@@ -992,12 +992,17 @@ class ChatController extends ChangeNotifier {
       if (ids == null || ids.isEmpty) continue;
       _readClientMsgIDs.addAll(ids);
       for (final msg in _messages) {
-        if (msg.clientMsgID != null &&
-            ids.contains(msg.clientMsgID) &&
-            msg.isRead != true) {
-          msg.isRead = true;
-          changed = true;
-          _scheduleBurnIfPrivate(msg);
+        if (msg.clientMsgID != null && ids.contains(msg.clientMsgID)) {
+          final statusNeedsFix = msg.status != MessageStatus.succeeded;
+          if (msg.isRead != true || statusNeedsFix) {
+            msg.isRead = true;
+            if (statusNeedsFix) {
+              msg.status = MessageStatus.succeeded;
+              _pendingFailureTimers.remove(msg.clientMsgID)?.cancel();
+            }
+            changed = true;
+            _scheduleBurnIfPrivate(msg);
+          }
         }
       }
     }
