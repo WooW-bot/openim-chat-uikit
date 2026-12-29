@@ -1430,10 +1430,16 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Future<ConversationInfo?> _pickForwardTarget(String previewSummary) {
+  Future<ConversationInfo?> _pickForwardTarget(
+    String previewSummary, {
+    String? previewImageUrl,
+    String? previewLocalPath,
+  }) {
     return ForwardTargetPage.pick(
       context,
       previewSummary: previewSummary,
+      previewImageUrl: previewImageUrl,
+      previewLocalPath: previewLocalPath,
     );
   }
 
@@ -1500,7 +1506,19 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _forwardSingleMessage(Message msg) async {
-    final target = await _pickForwardTarget(MessageFormatter.bubbleText(msg));
+    String? imgUrl;
+    String? localPath;
+    if (msg.contentType == MessageType.picture) {
+      final snap = msg.pictureElem?.snapshotPicture?.url?.trim() ?? '';
+      final src = msg.pictureElem?.sourcePicture?.url?.trim() ?? '';
+      imgUrl = snap.isNotEmpty ? snap : (src.isNotEmpty ? src : null);
+      localPath = msg.pictureElem?.sourcePath;
+    }
+    final target = await _pickForwardTarget(
+      MessageFormatter.bubbleText(msg),
+      previewImageUrl: imgUrl,
+      previewLocalPath: localPath,
+    );
     if (target == null) return;
     try {
       await widget.controller.sendForward(

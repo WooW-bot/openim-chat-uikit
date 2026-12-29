@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../utils/image_path_resolver.dart';
 import '../widgets/wechat_avatar.dart';
 
 /// Full-screen WeChat-style "选择一个聊天" picker for single and merged forward.
@@ -15,20 +19,35 @@ class ForwardTargetPage extends StatefulWidget {
   const ForwardTargetPage({
     super.key,
     required this.previewSummary,
+    this.previewImageUrl,
+    this.previewLocalPath,
   });
 
   /// Short preview line shown inside the confirmation dialog
   /// (e.g. `[图片]`, `[聊天记录] A和B的聊天记录`).
   final String previewSummary;
 
+  /// Optional remote thumbnail URL shown when forwarding a single image.
+  final String? previewImageUrl;
+
+  /// Optional local file path shown (with URL fallback) when forwarding a
+  /// single image.
+  final String? previewLocalPath;
+
   static Future<ConversationInfo?> pick(
     BuildContext context, {
     required String previewSummary,
+    String? previewImageUrl,
+    String? previewLocalPath,
   }) {
     return Navigator.of(context).push<ConversationInfo>(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => ForwardTargetPage(previewSummary: previewSummary),
+        builder: (_) => ForwardTargetPage(
+          previewSummary: previewSummary,
+          previewImageUrl: previewImageUrl,
+          previewLocalPath: previewLocalPath,
+        ),
       ),
     );
   }
@@ -129,6 +148,75 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
     return c.groupID?.isNotEmpty == true;
   }
 
+  Widget _buildDialogPreview(ChatThemeData theme) {
+    final localPath = ImagePathResolver.resolveExisting(widget.previewLocalPath);
+    final url = widget.previewImageUrl?.trim() ?? '';
+    final fallbackText = Text(
+      widget.previewSummary,
+      maxLines: 2,
+      overflow: TextOverflow.ellipsis,
+      style: TextStyle(
+        color: theme.secondaryTextColor,
+        fontSize: 13.5,
+        height: 1.35,
+      ),
+    );
+
+    if (localPath == null && url.isEmpty) {
+      return fallbackText;
+    }
+
+    Widget buildNet() => ExtendedImage.network(
+          url,
+          fit: BoxFit.contain,
+          cache: true,
+          retries: 1,
+          timeRetry: const Duration(milliseconds: 500),
+          timeLimit: const Duration(seconds: 6),
+          loadStateChanged: (state) {
+            if (state.extendedImageLoadState == LoadState.failed) {
+              return Center(child: fallbackText);
+            }
+            if (state.extendedImageLoadState == LoadState.loading) {
+              return Center(
+                child: SizedBox(
+                  width: 18,
+                  height: 18,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
+                    color: theme.hintTextColor,
+                  ),
+                ),
+              );
+            }
+            return null;
+          },
+        );
+
+    final image = localPath != null
+        ? ExtendedImage.file(
+            File(localPath),
+            fit: BoxFit.contain,
+            loadStateChanged: (state) {
+              if (state.extendedImageLoadState == LoadState.failed) {
+                return url.isNotEmpty ? buildNet() : Center(child: fallbackText);
+              }
+              return null;
+            },
+          )
+        : buildNet();
+
+    return Center(
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxHeight: 140),
+          child: image,
+        ),
+      ),
+    );
+  }
+
   Future<void> _confirmAndReturn(ConversationInfo target) async {
     final theme = ChatThemeData.of(context);
     final name = _displayName(target);
@@ -199,7 +287,10 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
                         ),
                       ],
                     ),
-                    if (widget.previewSummary.trim().isNotEmpty) ...[
+                    if (widget.previewSummary.trim().isNotEmpty ||
+                        (widget.previewImageUrl?.trim().isNotEmpty ?? false) ||
+                        (widget.previewLocalPath?.trim().isNotEmpty ??
+                            false)) ...[
                       const SizedBox(height: 14),
                       Divider(
                         height: 0.5,
@@ -207,16 +298,7 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
                         color: theme.dividerColor,
                       ),
                       const SizedBox(height: 12),
-                      Text(
-                        widget.previewSummary,
-                        maxLines: 2,
-                        overflow: TextOverflow.ellipsis,
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 13.5,
-                          height: 1.35,
-                        ),
-                      ),
+                      _buildDialogPreview(theme),
                     ],
                   ],
                 ),
