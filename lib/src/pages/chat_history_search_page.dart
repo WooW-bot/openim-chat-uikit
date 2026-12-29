@@ -940,6 +940,9 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
         final label = name.isNotEmpty ? name : uid;
         if (label.isNotEmpty) return '[名片] $label';
         return MessageFormatter.bubbleText(msg);
+      case MessageType.voice:
+        final secs = msg.soundElem?.duration ?? 0;
+        return secs > 0 ? '[语音] $secs"' : '[语音]';
       case MessageType.location:
         final desc = msg.locationElem?.description;
         if (desc != null && desc.isNotEmpty) return '[位置] $desc';
