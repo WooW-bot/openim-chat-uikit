@@ -881,11 +881,7 @@ class ChatController extends ChangeNotifier {
         }
       }
       if (changed) {
-        _messages.sort((a, b) {
-          final timeCmp = (b.sendTime ?? 0).compareTo(a.sendTime ?? 0);
-          if (timeCmp != 0) return timeCmp;
-          return (b.seq ?? 0).compareTo(a.seq ?? 0);
-        });
+        _messages.sort(_compareMessagesDesc);
         _safeNotify();
       }
     } catch (_) {
@@ -1117,6 +1113,17 @@ class ChatController extends ChangeNotifier {
     }
   }
 
+  static int _compareMessagesDesc(Message a, Message b) {
+    final aSeq = a.seq ?? 0;
+    final bSeq = b.seq ?? 0;
+    if (aSeq > 0 && bSeq > 0) {
+      return bSeq.compareTo(aSeq);
+    }
+    final timeCmp = (b.sendTime ?? 0).compareTo(a.sendTime ?? 0);
+    if (timeCmp != 0) return timeCmp;
+    return bSeq.compareTo(aSeq);
+  }
+
   void _replaceByClientMsgID(String? id, Message replacement) {
     if (id == null) return;
     _pendingFailureTimers.remove(id)?.cancel();
@@ -1131,11 +1138,7 @@ class ChatController extends ChangeNotifier {
       }
       _messages[idx] = replacement;
       if (replacement.status == MessageStatus.succeeded) {
-        _messages.sort((a, b) {
-          final timeCmp = (b.sendTime ?? 0).compareTo(a.sendTime ?? 0);
-          if (timeCmp != 0) return timeCmp;
-          return (b.seq ?? 0).compareTo(a.seq ?? 0);
-        });
+        _messages.sort(_compareMessagesDesc);
       }
     }
   }
