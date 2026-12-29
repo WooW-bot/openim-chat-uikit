@@ -1429,46 +1429,137 @@ class _ChatPageState extends State<ChatPage> {
     );
   }
 
-  Future<void> _mergeForwardSelected() async {
-    final selected = widget.controller.messages
-        .where((m) =>
-            m.clientMsgID != null && _selectedMsgIds.contains(m.clientMsgID))
-        .toList();
-    if (selected.isEmpty) return;
-
+  Future<ConversationInfo?> _pickForwardTarget() async {
     final conversations = await OpenIM.iMManager.conversationManager
         .getConversationListSplit(offset: 0, count: 50);
-    if (!mounted) return;
-    final target = await showModalBottomSheet<ConversationInfo>(
+    if (!mounted) return null;
+    final theme = ChatThemeData.of(context);
+    return showModalBottomSheet<ConversationInfo>(
       context: context,
+      isScrollControlled: true,
+      backgroundColor: theme.surfaceColor,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
+      ),
       builder: (sheetCtx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: conversations.length,
-          itemBuilder: (_, i) {
-            final c = conversations[i];
-            final name = c.showName?.trim().isNotEmpty == true
-                ? c.showName!
-                : c.conversationID;
-            return ListTile(
-              leading: WeChatAvatar(
-                url: c.faceURL,
-                name: name,
-                size: 36,
-                radius: 5,
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.65,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  '选择会话',
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 13,
+                  ),
+                ),
               ),
-              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () => Navigator.pop(sheetCtx, c),
-            );
-          },
+              Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+              Flexible(
+                child: conversations.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 32),
+                        child: Text(
+                          '暂无会话',
+                          style: TextStyle(
+                            color: theme.hintTextColor,
+                            fontSize: 14,
+                          ),
+                        ),
+                      )
+                    : ListView.separated(
+                        shrinkWrap: true,
+                        itemCount: conversations.length,
+                        separatorBuilder: (_, __) => Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          indent: 64,
+                          color: theme.dividerColor,
+                        ),
+                        itemBuilder: (_, i) {
+                          final c = conversations[i];
+                          final name = c.showName?.trim().isNotEmpty == true
+                              ? c.showName!
+                              : c.conversationID;
+                          return ListTile(
+                            leading: WeChatAvatar(
+                              url: c.faceURL,
+                              name: name,
+                              size: 36,
+                              radius: 5,
+                            ),
+                            title: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: theme.primaryTextColor),
+                            ),
+                            onTap: () => Navigator.pop(sheetCtx, c),
+                          );
+                        },
+                      ),
+              ),
+              ColoredBox(
+                color: theme.pageBackground,
+                child: const SizedBox(height: 8, width: double.infinity),
+              ),
+              InkWell(
+                onTap: () => Navigator.pop(sheetCtx),
+                child: SizedBox(
+                  height: 52,
+                  width: double.infinity,
+                  child: Center(
+                    child: Text(
+                      '取消',
+                      style: TextStyle(
+                        color: theme.primaryTextColor,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
         ),
       ),
     );
+  }
+
+  Future<void> _mergeForwardSelected() async {
+    final selected = widget.controller.messages
+        .where((m) =>
+            m.clientMsgID != null &&
+            _selectedMsgIds.contains(m.clientMsgID) &&
+            m.status == MessageStatus.succeeded &&
+            m.contentType != MessageType.revokeMessageNotification)
+        .toList();
+    if (selected.isEmpty) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('请选择已发送成功的消息进行合并转发'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
+
+    final target = await _pickForwardTarget();
     if (target == null) return;
 
+    final selfName = OpenIM.iMManager.userInfo.nickname?.trim() ?? '';
     final title = _isGroupChat
         ? '群聊的聊天记录'
-        : '${widget.title}的聊天记录';
+        : (selfName.isNotEmpty
+            ? '$selfName和${widget.title}的聊天记录'
+            : '${widget.title}的聊天记录');
     try {
       await widget.controller.sendMerger(
         messageList: selected,
@@ -1496,34 +1587,7 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _forwardSingleMessage(Message msg) async {
-    final conversations = await OpenIM.iMManager.conversationManager
-        .getConversationListSplit(offset: 0, count: 50);
-    if (!mounted) return;
-    final target = await showModalBottomSheet<ConversationInfo>(
-      context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: conversations.length,
-          itemBuilder: (_, i) {
-            final c = conversations[i];
-            final name = c.showName?.trim().isNotEmpty == true
-                ? c.showName!
-                : c.conversationID;
-            return ListTile(
-              leading: WeChatAvatar(
-                url: c.faceURL,
-                name: name,
-                size: 36,
-                radius: 5,
-              ),
-              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () => Navigator.pop(sheetCtx, c),
-            );
-          },
-        ),
-      ),
-    );
+    final target = await _pickForwardTarget();
     if (target == null) return;
     try {
       await widget.controller.sendForward(
@@ -1596,7 +1660,10 @@ class _ChatPageState extends State<ChatPage> {
         if (elem != null) {
           Navigator.of(context).push(
             MaterialPageRoute(
-              builder: (_) => MergedMessagesPage(mergeElem: elem),
+              builder: (_) => MergedMessagesPage(
+                mergeElem: elem,
+                onSaveImage: widget.onSaveImage,
+              ),
             ),
           );
         }
@@ -1705,7 +1772,7 @@ class _ChatPageState extends State<ChatPage> {
           label: '复制',
           onTap: () => Clipboard.setData(ClipboardData(text: copyText)),
         ),
-      if (!isRevoked)
+      if (!isRevoked && msg.status == MessageStatus.succeeded)
         MessageMenuAction(
           icon: Icons.shortcut_outlined,
           label: '转发',

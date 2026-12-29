@@ -1,7 +1,11 @@
+import 'dart:io';
+
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../utils/image_path_resolver.dart';
 import '../utils/message_formatter.dart';
 import '../widgets/wechat_avatar.dart';
 import 'image_viewer_page.dart';
@@ -11,9 +15,11 @@ class MergedMessagesPage extends StatelessWidget {
   const MergedMessagesPage({
     super.key,
     required this.mergeElem,
+    this.onSaveImage,
   });
 
   final MergeElem mergeElem;
+  final ValueChanged<ImageViewerItem>? onSaveImage;
 
   @override
   Widget build(BuildContext context) {
@@ -22,6 +28,30 @@ class MergedMessagesPage extends StatelessWidget {
         ? mergeElem.title!
         : '聊天记录';
     final messages = mergeElem.multiMessage ?? const <Message>[];
+
+    // Pre-build gallery entries for all picture messages so users can swipe
+    // across images inside the merged record and save them.
+    final pictureIndices = <int>[];
+    final galleryItems = <ImageViewerItem>[];
+    for (var i = 0; i < messages.length; i++) {
+      final m = messages[i];
+      if (m.contentType != MessageType.picture) continue;
+      final url = m.pictureElem?.sourcePicture?.url ??
+          m.pictureElem?.snapshotPicture?.url ??
+          '';
+      final localPath =
+          ImagePathResolver.resolveExisting(m.pictureElem?.sourcePath);
+      if (url.isEmpty && localPath == null) continue;
+      pictureIndices.add(i);
+      galleryItems.add(
+        ImageViewerItem(
+          url: url,
+          thumbnailUrl: m.pictureElem?.snapshotPicture?.url,
+          localPath: localPath,
+          heroTag: 'merged_${m.clientMsgID ?? i}_$i',
+        ),
+      );
+    }
 
     return Scaffold(
       backgroundColor: theme.surfaceColor,
@@ -69,7 +99,12 @@ class MergedMessagesPage extends StatelessWidget {
                     ? msg.senderNickname!
                     : (msg.sendID ?? '');
                 final picUrl = msg.pictureElem?.snapshotPicture?.url ??
-                    msg.pictureElem?.sourcePicture?.url;
+                    msg.pictureElem?.sourcePicture?.url ??
+                    '';
+                final galleryPos = pictureIndices.indexOf(index);
+                final localPath = galleryPos >= 0
+                    ? galleryItems[galleryPos].localPath
+                    : null;
 
                 return Padding(
                   padding: const EdgeInsets.symmetric(
@@ -117,26 +152,20 @@ class MergedMessagesPage extends StatelessWidget {
                             ),
                             const SizedBox(height: 5),
                             if (msg.contentType == MessageType.picture &&
-                                picUrl != null &&
-                                picUrl.isNotEmpty)
+                                galleryPos >= 0)
                               GestureDetector(
-                                onTap: () => ImageViewerPage.open(
+                                onTap: () => ImageViewerPage.openGallery(
                                   context,
-                                  msg.pictureElem?.sourcePicture?.url ?? picUrl,
+                                  items: galleryItems,
+                                  initialIndex: galleryPos,
+                                  onSaveImage: onSaveImage,
                                 ),
-                                child: ClipRRect(
-                                  borderRadius: BorderRadius.circular(5),
-                                  child: Image.network(
-                                    picUrl,
-                                    width: 140,
-                                    fit: BoxFit.cover,
-                                    errorBuilder: (_, __, ___) => Text(
-                                      '[图片]',
-                                      style: TextStyle(
-                                        color: theme.primaryTextColor,
-                                        fontSize: 15,
-                                      ),
-                                    ),
+                                child: Hero(
+                                  tag: galleryItems[galleryPos].heroTag!,
+                                  child: _buildThumbnail(
+                                    theme: theme,
+                                    url: picUrl,
+                                    localPath: localPath,
                                   ),
                                 ),
                               )
@@ -157,6 +186,100 @@ class MergedMessagesPage extends StatelessWidget {
                 );
               },
             ),
+    );
+  }
+
+  Widget _buildThumbnail({
+    required ChatThemeData theme,
+    required String url,
+    required String? localPath,
+  }) {
+    Widget placeholder({required bool failed}) {
+      return Container(
+        width: 140,
+        height: 100,
+        color: theme.pageBackground,
+        alignment: Alignment.center,
+        child: failed
+            ? Column(
+                mainAxisSize: MainAxisSize.min,
+                children: [
+                  Icon(
+                    Icons.broken_image_outlined,
+                    size: 28,
+                    color: theme.hintTextColor,
+                  ),
+                  const SizedBox(height: 4),
+                  Text(
+                    '图片加载失败',
+                    style: TextStyle(
+                      color: theme.hintTextColor,
+                      fontSize: 11,
+                    ),
+                  ),
+                ],
+              )
+            : SizedBox(
+                width: 20,
+                height: 20,
+                child: CircularProgressIndicator(
+                  strokeWidth: 2,
+                  color: theme.hintTextColor,
+                ),
+              ),
+      );
+    }
+
+    Widget buildNetworkImage() {
+      return ExtendedImage.network(
+        url,
+        fit: BoxFit.cover,
+        cache: true,
+        retries: 1,
+        timeRetry: const Duration(milliseconds: 500),
+        timeLimit: const Duration(seconds: 6),
+        loadStateChanged: (state) {
+          switch (state.extendedImageLoadState) {
+            case LoadState.loading:
+              return placeholder(failed: false);
+            case LoadState.failed:
+              return placeholder(failed: true);
+            case LoadState.completed:
+              return null;
+          }
+        },
+      );
+    }
+
+    Widget image;
+    if (localPath != null) {
+      image = ExtendedImage.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        loadStateChanged: (state) {
+          if (state.extendedImageLoadState == LoadState.failed) {
+            return url.isNotEmpty
+                ? buildNetworkImage()
+                : placeholder(failed: true);
+          }
+          return null;
+        },
+      );
+    } else {
+      image = buildNetworkImage();
+    }
+
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(5),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: 80,
+          minHeight: 80,
+          maxWidth: 160,
+          maxHeight: 200,
+        ),
+        child: image,
+      ),
     );
   }
 }
