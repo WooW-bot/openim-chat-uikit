@@ -82,6 +82,7 @@ class ContactsController extends ChangeNotifier {
         ..clear()
         ..addAll(list);
       _rebuildGroups();
+      await refreshFriendApplicationCount();
     } catch (e) {
       if (_disposed) return;
       _error = e;
@@ -91,6 +92,18 @@ class ContactsController extends ChangeNotifier {
         _safeNotify();
       }
     }
+  }
+
+  /// Syncs the badge count of unhandled incoming friend requests from storage.
+  Future<void> refreshFriendApplicationCount() async {
+    if (_disposed) return;
+    try {
+      final reqs = await OpenIM.iMManager.friendshipManager
+          .getFriendApplicationListAsRecipient();
+      if (_disposed) return;
+      friendApplicationCount.value =
+          reqs.where((r) => (r.handleResult ?? 0) == 0).length;
+    } catch (_) {}
   }
 
   void _upsertFriend(FriendInfo info) {
