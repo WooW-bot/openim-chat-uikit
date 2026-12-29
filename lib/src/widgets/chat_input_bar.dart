@@ -271,7 +271,7 @@ class _ChatInputBarState extends State<ChatInputBar> {
         ),
       if (widget.onPickCard != null)
         _PanelItem(
-          icon: Icons.contact_page_outlined,
+          icon: Icons.person,
           label: '个人名片',
           theme: theme,
           onTap: () {
