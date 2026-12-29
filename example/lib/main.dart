@@ -394,7 +394,22 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   }
 
   Future<void> _startRecording() async {
-    if (!await _recorder.hasPermission()) return;
+    final granted = await _recorder.hasPermission();
+    if (!granted) {
+      _recordingPath = null;
+      _recordStartedAt = null;
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('未获得麦克风权限，请在系统设置中开启'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+      }
+      return;
+    }
     final path =
         '${Directory.systemTemp.path}/voice_${DateTime.now().millisecondsSinceEpoch}.m4a';
     _recordingPath = path;
@@ -412,18 +427,31 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     _recordingPath = null;
     if (path == null || path.isEmpty) return null;
 
-    if (cancelled) {
+    final elapsedMs = startedAt != null
+        ? DateTime.now().difference(startedAt).inMilliseconds
+        : 0;
+    final tooShort = elapsedMs < 1000;
+
+    if (cancelled || tooShort) {
       try {
         final f = File(path);
         if (await f.exists()) await f.delete();
       } catch (_) {}
+      if (!cancelled && tooShort && mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('说话时间太短'),
+              duration: Duration(milliseconds: 1200),
+            ),
+          );
+      }
       return null;
     }
 
-    final secs = startedAt != null
-        ? DateTime.now().difference(startedAt).inSeconds
-        : 1;
-    return (path: path, duration: secs < 1 ? 1 : secs);
+    final secs = (elapsedMs / 1000).round().clamp(1, 60);
+    return (path: path, duration: secs);
   }
 
   Future<void> _toggleVoicePlay(Message msg) async {

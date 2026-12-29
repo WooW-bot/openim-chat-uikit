@@ -575,6 +575,16 @@ class _ChatInputBarState extends State<ChatInputBar> {
         : '按住 说话';
 
     return GestureDetector(
+      onTap: () {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('说话时间太短'),
+              duration: Duration(milliseconds: 1200),
+            ),
+          );
+      },
       onLongPressStart: (_) {
         HapticFeedback.lightImpact();
         setState(() {
