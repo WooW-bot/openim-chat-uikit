@@ -779,8 +779,20 @@ class ChatController extends ChangeNotifier {
       _pendingFailureTimers.remove(msgId)?.cancel();
     }
     _beginSend();
+    // WeChat-style retry: immediately move the retried bubble to the bottom
+    // with the current timestamp so it spins where it will land once sent
+    // (no surprising jump on completion, and matches server seq order).
     message.status = MessageStatus.sending;
+    message.sendTime = DateTime.now().millisecondsSinceEpoch;
+    if (msgId != null) {
+      final oldIdx = _messages.indexWhere((m) => m.clientMsgID == msgId);
+      if (oldIdx > 0) {
+        final item = _messages.removeAt(oldIdx);
+        _messages.insert(0, item);
+      }
+    }
     _safeNotify();
+    scrollToBottomTick.value++;
 
     try {
       final sent = await OpenIM.iMManager.messageManager.sendMessage(
