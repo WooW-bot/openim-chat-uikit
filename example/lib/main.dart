@@ -798,6 +798,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onRecordStart: _startRecording,
               onRecordStop: _stopRecording,
               playingVoiceMessageId: _playingVoiceId,
+              onStopVoice: () => unawaited(_stopVoicePlay()),
               onTapVoice: _toggleVoicePlay,
               onTapFile: (msg) => _openExternalUrl(msg.fileElem?.sourceUrl),
               onTapVideo: (msg) => VideoPlayerPage.open(

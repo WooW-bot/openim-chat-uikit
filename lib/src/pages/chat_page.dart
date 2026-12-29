@@ -46,6 +46,7 @@ class ChatPage extends StatefulWidget {
     this.onRecordStop,
     this.onRecordCheckPermission,
     this.playingVoiceMessageId,
+    this.onStopVoice,
     this.onEmojiTap,
     this.onMoreTap,
     this.onTapVideo,
@@ -96,6 +97,8 @@ class ChatPage extends StatefulWidget {
   final Future<bool> Function()? onRecordCheckPermission;
   /// Optional listenable reporting the `clientMsgID` of the currently playing voice message.
   final ValueListenable<String?>? playingVoiceMessageId;
+  /// Optional callback invoked when the currently playing voice message is revoked or deleted.
+  final VoidCallback? onStopVoice;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onMoreTap;
   final ValueChanged<Message>? onTapVideo;
@@ -1557,6 +1560,11 @@ class _ChatPageState extends State<ChatPage> {
       if (label.isNotEmpty) {
         previewSummary = '[名片] $label';
       }
+    } else if (msg.contentType == MessageType.voice) {
+      final secs = msg.soundElem?.duration ?? 0;
+      if (secs > 0) {
+        previewSummary = '[语音] $secs"';
+      }
     }
     final target = await _pickForwardTarget(
       previewSummary,
@@ -1588,9 +1596,19 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  void _stopVoiceIfPlaying(Message msg) {
+    final id = msg.clientMsgID;
+    if (id != null &&
+        id.isNotEmpty &&
+        widget.playingVoiceMessageId?.value == id) {
+      widget.onStopVoice?.call();
+    }
+  }
+
   Future<void> _revokeMessage(Message msg) async {
     try {
       await widget.controller.revokeMessage(msg);
+      _stopVoiceIfPlaying(msg);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1619,6 +1637,7 @@ class _ChatPageState extends State<ChatPage> {
     if (confirmed != true || !mounted) return;
     try {
       await widget.controller.deleteMessage(msg);
+      _stopVoiceIfPlaying(msg);
     } catch (e) {
       if (!mounted) return;
       ScaffoldMessenger.of(context)
@@ -1653,6 +1672,7 @@ class _ChatPageState extends State<ChatPage> {
     try {
       for (final msg in selected) {
         await widget.controller.deleteMessage(msg);
+        _stopVoiceIfPlaying(msg);
       }
       if (!mounted) return;
       _exitSelectMode();
