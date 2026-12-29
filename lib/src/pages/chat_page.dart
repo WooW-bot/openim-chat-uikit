@@ -1532,10 +1532,12 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _mergeForwardSelected() async {
-    final selected = widget.controller.messages
+    final allSelected = widget.controller.messages
         .where((m) =>
-            m.clientMsgID != null &&
-            _selectedMsgIds.contains(m.clientMsgID) &&
+            m.clientMsgID != null && _selectedMsgIds.contains(m.clientMsgID))
+        .toList();
+    final selected = allSelected
+        .where((m) =>
             m.status == MessageStatus.succeeded &&
             m.contentType != MessageType.revokeMessageNotification)
         .toList();
@@ -1550,6 +1552,7 @@ class _ChatPageState extends State<ChatPage> {
         );
       return;
     }
+    final skippedCount = allSelected.length - selected.length;
 
     final target = await _pickForwardTarget();
     if (target == null) return;
@@ -1573,9 +1576,13 @@ class _ChatPageState extends State<ChatPage> {
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('已发送合并转发'),
-            duration: Duration(seconds: 2),
+          SnackBar(
+            content: Text(
+              skippedCount > 0
+                  ? '已发送合并转发（已跳过 $skippedCount 条不可转发消息）'
+                  : '已发送合并转发',
+            ),
+            duration: const Duration(seconds: 2),
           ),
         );
     } catch (e) {

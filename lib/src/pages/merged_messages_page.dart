@@ -36,9 +36,14 @@ class MergedMessagesPage extends StatelessWidget {
     for (var i = 0; i < messages.length; i++) {
       final m = messages[i];
       if (m.contentType != MessageType.picture) continue;
-      final url = m.pictureElem?.sourcePicture?.url ??
-          m.pictureElem?.snapshotPicture?.url ??
-          '';
+      final url = _firstNonEmpty(
+        m.pictureElem?.sourcePicture?.url,
+        m.pictureElem?.snapshotPicture?.url,
+      );
+      final thumbUrl = _firstNonEmpty(
+        m.pictureElem?.snapshotPicture?.url,
+        m.pictureElem?.sourcePicture?.url,
+      );
       final localPath =
           ImagePathResolver.resolveExisting(m.pictureElem?.sourcePath);
       if (url.isEmpty && localPath == null) continue;
@@ -46,7 +51,7 @@ class MergedMessagesPage extends StatelessWidget {
       galleryItems.add(
         ImageViewerItem(
           url: url,
-          thumbnailUrl: m.pictureElem?.snapshotPicture?.url,
+          thumbnailUrl: thumbUrl.isNotEmpty ? thumbUrl : null,
           localPath: localPath,
           heroTag: 'merged_${m.clientMsgID ?? i}_$i',
         ),
@@ -98,9 +103,10 @@ class MergedMessagesPage extends StatelessWidget {
                 final sender = msg.senderNickname?.trim().isNotEmpty == true
                     ? msg.senderNickname!
                     : (msg.sendID ?? '');
-                final picUrl = msg.pictureElem?.snapshotPicture?.url ??
-                    msg.pictureElem?.sourcePicture?.url ??
-                    '';
+                final picUrl = _firstNonEmpty(
+                  msg.pictureElem?.snapshotPicture?.url,
+                  msg.pictureElem?.sourcePicture?.url,
+                );
                 final galleryPos = pictureIndices.indexOf(index);
                 final localPath = galleryPos >= 0
                     ? galleryItems[galleryPos].localPath
@@ -189,44 +195,53 @@ class MergedMessagesPage extends StatelessWidget {
     );
   }
 
+  static String _firstNonEmpty(String? first, String? second) {
+    final a = first?.trim() ?? '';
+    if (a.isNotEmpty) return a;
+    return second?.trim() ?? '';
+  }
+
   Widget _buildThumbnail({
     required ChatThemeData theme,
     required String url,
     required String? localPath,
   }) {
     Widget placeholder({required bool failed}) {
-      return Container(
-        width: 140,
-        height: 100,
-        color: theme.pageBackground,
-        alignment: Alignment.center,
-        child: failed
-            ? Column(
-                mainAxisSize: MainAxisSize.min,
-                children: [
-                  Icon(
-                    Icons.broken_image_outlined,
-                    size: 28,
+      return Material(
+        type: MaterialType.transparency,
+        child: Container(
+          width: 140,
+          height: 100,
+          color: theme.pageBackground,
+          alignment: Alignment.center,
+          child: failed
+              ? Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Icon(
+                      Icons.broken_image_outlined,
+                      size: 28,
+                      color: theme.hintTextColor,
+                    ),
+                    const SizedBox(height: 4),
+                    Text(
+                      '图片加载失败',
+                      style: TextStyle(
+                        color: theme.hintTextColor,
+                        fontSize: 11,
+                      ),
+                    ),
+                  ],
+                )
+              : SizedBox(
+                  width: 20,
+                  height: 20,
+                  child: CircularProgressIndicator(
+                    strokeWidth: 2,
                     color: theme.hintTextColor,
                   ),
-                  const SizedBox(height: 4),
-                  Text(
-                    '图片加载失败',
-                    style: TextStyle(
-                      color: theme.hintTextColor,
-                      fontSize: 11,
-                    ),
-                  ),
-                ],
-              )
-            : SizedBox(
-                width: 20,
-                height: 20,
-                child: CircularProgressIndicator(
-                  strokeWidth: 2,
-                  color: theme.hintTextColor,
                 ),
-              ),
+        ),
       );
     }
 
