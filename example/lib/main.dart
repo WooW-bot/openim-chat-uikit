@@ -1406,9 +1406,37 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               ),
               label: '消息',
             ),
-            const BottomNavigationBarItem(
-              icon: Icon(Icons.contacts_outlined),
-              activeIcon: Icon(Icons.contacts_rounded),
+            BottomNavigationBarItem(
+              icon: ValueListenableBuilder<int>(
+                valueListenable: _contactsCtrl.friendApplicationCount,
+                builder: (_, count, __) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.contacts_outlined),
+                    if (count > 0)
+                      Positioned(
+                        top: -4,
+                        right: -10,
+                        child: UnreadBadge(count: count),
+                      ),
+                  ],
+                ),
+              ),
+              activeIcon: ValueListenableBuilder<int>(
+                valueListenable: _contactsCtrl.friendApplicationCount,
+                builder: (_, count, __) => Stack(
+                  clipBehavior: Clip.none,
+                  children: [
+                    const Icon(Icons.contacts_rounded),
+                    if (count > 0)
+                      Positioned(
+                        top: -4,
+                        right: -10,
+                        child: UnreadBadge(count: count),
+                      ),
+                  ],
+                ),
+              ),
               label: '通讯录',
             ),
             const BottomNavigationBarItem(
