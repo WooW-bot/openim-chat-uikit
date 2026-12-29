@@ -1,6 +1,7 @@
 import 'dart:io';
 
 import 'package:extended_image/extended_image.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
@@ -18,12 +19,16 @@ class MergedMessagesPage extends StatefulWidget {
     this.onSaveImage,
     this.onTapVideo,
     this.onTapCard,
+    this.onTapVoice,
+    this.playingVoiceMessageId,
   });
 
   final MergeElem mergeElem;
   final ValueChanged<ImageViewerItem>? onSaveImage;
   final ValueChanged<Message>? onTapVideo;
   final ValueChanged<CardElem>? onTapCard;
+  final ValueChanged<Message>? onTapVoice;
+  final ValueListenable<String?>? playingVoiceMessageId;
 
   @override
   State<MergedMessagesPage> createState() => _MergedMessagesPageState();
@@ -299,6 +304,10 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
       return _buildContactCard(theme, msg.cardElem!);
     }
 
+    if (msg.contentType == MessageType.voice) {
+      return _buildVoiceBubble(theme, msg);
+    }
+
     if (msg.contentType == MessageType.merger && msg.mergeElem != null) {
       return _buildNestedMergerCard(context, theme, msg.mergeElem!);
     }
@@ -392,6 +401,61 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
     );
   }
 
+  Widget _buildVoiceBubble(ChatThemeData theme, Message msg) {
+    final secs = msg.soundElem?.duration ?? 0;
+    final label = secs > 0 ? '$secs"' : '语音';
+    final width = 76.0 + (secs.clamp(0, 60) * 1.4);
+    final msgId = msg.clientMsgID;
+
+    Widget buildBar(bool isPlaying) {
+      final accent = isPlaying ? theme.primaryColor : theme.primaryTextColor;
+      return InkWell(
+        onTap: widget.onTapVoice != null ? () => widget.onTapVoice!(msg) : null,
+        borderRadius: BorderRadius.circular(6),
+        child: Container(
+          width: width,
+          height: 36,
+          padding: const EdgeInsets.symmetric(horizontal: 10),
+          decoration: BoxDecoration(
+            color: theme.pageBackground,
+            borderRadius: BorderRadius.circular(6),
+            border: Border.all(
+              color: isPlaying ? theme.primaryColor : theme.dividerColor,
+              width: 0.6,
+            ),
+          ),
+          child: Row(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Icon(
+                isPlaying ? Icons.volume_up_rounded : Icons.graphic_eq_rounded,
+                color: accent,
+                size: 18,
+              ),
+              const SizedBox(width: 6),
+              Text(
+                label,
+                style: TextStyle(
+                  color: accent,
+                  fontSize: 13.5,
+                  fontWeight: isPlaying ? FontWeight.w500 : FontWeight.w400,
+                ),
+              ),
+            ],
+          ),
+        ),
+      );
+    }
+
+    if (widget.playingVoiceMessageId == null || msgId == null || msgId.isEmpty) {
+      return buildBar(false);
+    }
+    return ValueListenableBuilder<String?>(
+      valueListenable: widget.playingVoiceMessageId!,
+      builder: (_, playingId, __) => buildBar(playingId == msgId),
+    );
+  }
+
   Widget _buildContactCard(ChatThemeData theme, CardElem elem) {
     final nick = elem.nickname?.trim() ?? '';
     final uid = elem.userID?.trim() ?? '';
@@ -472,6 +536,8 @@ class _MergedMessagesPageState extends State<MergedMessagesPage> {
             onSaveImage: widget.onSaveImage,
             onTapVideo: widget.onTapVideo,
             onTapCard: widget.onTapCard,
+            onTapVoice: widget.onTapVoice,
+            playingVoiceMessageId: widget.playingVoiceMessageId,
           ),
         ),
       ),

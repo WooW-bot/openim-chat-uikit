@@ -1729,6 +1729,8 @@ class _ChatPageState extends State<ChatPage> {
                 onSaveImage: widget.onSaveImage,
                 onTapVideo: widget.onTapVideo,
                 onTapCard: widget.onTapCard,
+                onTapVoice: widget.onTapVoice,
+                playingVoiceMessageId: widget.playingVoiceMessageId,
               ),
             ),
           );
