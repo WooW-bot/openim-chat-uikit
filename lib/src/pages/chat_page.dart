@@ -265,6 +265,21 @@ class _ChatPageState extends State<ChatPage> {
       return;
     }
 
+    // Wait one frame so _highlightKey attaches if the target is already in view,
+    // avoiding an unnecessary jumpTo flicker.
+    await WidgetsBinding.instance.endOfFrame;
+    if (!mounted || _highlightedMsgId != targetId) return;
+    final visibleCtx = _highlightKey.currentContext;
+    if (visibleCtx != null && visibleCtx.mounted) {
+      await Scrollable.ensureVisible(
+        visibleCtx,
+        alignment: 0.4,
+        duration: const Duration(milliseconds: 280),
+        curve: Curves.easeOutCubic,
+      );
+      return;
+    }
+
     final messages = widget.controller.messages;
     final idx = messages.indexWhere((m) => m.clientMsgID == targetId);
     if (idx < 0 || !_scrollController.hasClients) return;

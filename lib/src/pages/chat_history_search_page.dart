@@ -911,23 +911,40 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
   }
 
   static String _displaySnippet(Message msg, String keyword) {
+    final lowerKw = keyword.toLowerCase();
     switch (msg.contentType) {
       case MessageType.file:
         return msg.fileElem?.fileName ?? '[文件]';
       case MessageType.merger:
-        final title = msg.mergeElem?.title;
-        if (title != null && title.isNotEmpty) return title;
+        final title = msg.mergeElem?.title?.trim() ?? '';
+        if (lowerKw.isNotEmpty && !title.toLowerCase().contains(lowerKw)) {
+          final multi = msg.mergeElem?.multiMessage;
+          if (multi != null) {
+            for (final sub in multi) {
+              if (_matchesKeywordByType(sub, lowerKw)) {
+                final subSnippet = _displaySnippet(sub, keyword);
+                if (subSnippet.isNotEmpty) {
+                  return title.isNotEmpty
+                      ? '$title：$subSnippet'
+                      : subSnippet;
+                }
+              }
+            }
+          }
+        }
+        if (title.isNotEmpty) return title;
         return MessageFormatter.bubbleText(msg);
       case MessageType.card:
-        final name = msg.cardElem?.nickname;
-        if (name != null && name.isNotEmpty) return '[名片] $name';
+        final name = msg.cardElem?.nickname?.trim() ?? '';
+        final uid = msg.cardElem?.userID?.trim() ?? '';
+        final label = name.isNotEmpty ? name : uid;
+        if (label.isNotEmpty) return '[名片] $label';
         return MessageFormatter.bubbleText(msg);
       case MessageType.location:
         final desc = msg.locationElem?.description;
         if (desc != null && desc.isNotEmpty) return '[位置] $desc';
         return MessageFormatter.bubbleText(msg);
       case MessageType.quote:
-        final lowerKw = keyword.toLowerCase();
         final reply = msg.quoteElem?.text ?? '';
         if (lowerKw.isNotEmpty &&
             !reply.toLowerCase().contains(lowerKw) &&
