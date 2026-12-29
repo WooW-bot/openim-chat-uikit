@@ -84,10 +84,12 @@ class MessageBubble extends StatelessWidget {
                     const SizedBox(width: 6),
                     GestureDetector(
                       onTap: onReEdit,
-                      child: const Text(
+                      child: Text(
                         '重新编辑',
                         style: TextStyle(
-                          color: Color(0xFF576B95),
+                          color: Theme.of(context).brightness == Brightness.dark
+                              ? const Color(0xFF7D90A9)
+                              : const Color(0xFF576B95),
                           fontSize: 12,
                         ),
                       ),

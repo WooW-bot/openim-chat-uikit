@@ -1544,6 +1544,22 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
+  Future<void> _revokeMessage(Message msg) async {
+    try {
+      await widget.controller.revokeMessage(msg);
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('撤回失败: $e'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+    }
+  }
+
   Future<void> _deleteSelected() async {
     final selected = widget.controller.messages
         .where((m) =>
@@ -1695,7 +1711,10 @@ class _ChatPageState extends State<ChatPage> {
     final withinRevokeWindow = sendTime <= 0 ||
         (DateTime.now().millisecondsSinceEpoch - sendTime) <= revokeWindowMs;
     final isRevoked = msg.contentType == MessageType.revokeMessageNotification;
-    final canRevoke = isSelf && !isRevoked && withinRevokeWindow;
+    final canRevoke = isSelf &&
+        !isRevoked &&
+        msg.status == MessageStatus.succeeded &&
+        withinRevokeWindow;
 
     final actions = <MessageMenuAction>[
       if (copyText != null && copyText.isNotEmpty)
@@ -1731,7 +1750,7 @@ class _ChatPageState extends State<ChatPage> {
         MessageMenuAction(
           icon: Icons.undo_outlined,
           label: '撤回',
-          onTap: () => widget.controller.revokeMessage(msg),
+          onTap: () => _revokeMessage(msg),
         ),
     ];
 

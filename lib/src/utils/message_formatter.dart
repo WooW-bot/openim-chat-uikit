@@ -16,7 +16,12 @@ class MessageFormatter {
   static String formatNotification(Message msg, {bool isSelf = false}) {
     switch (msg.contentType) {
       case MessageType.revokeMessageNotification:
-        return isSelf ? '你撤回了一条消息' : '对方撤回了一条消息';
+        if (isSelf) return '你撤回了一条消息';
+        if (msg.groupID?.isNotEmpty == true) {
+          final nick = msg.senderNickname?.trim() ?? '';
+          if (nick.isNotEmpty) return '"$nick"撤回了一条消息';
+        }
+        return '对方撤回了一条消息';
       case MessageType.friendAddedNotification:
       case MessageType.friendApplicationApprovedNotification:
         return '你们已成为好友';
