@@ -1,10 +1,13 @@
 import 'dart:async';
+import 'dart:io';
 
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
+import '../utils/image_path_resolver.dart';
 import '../utils/message_formatter.dart';
 import '../widgets/wechat_avatar.dart';
 
@@ -485,70 +488,200 @@ class _ChatHistorySearchPageState extends State<ChatHistorySearchPage> {
     );
   }
 
+  static String _firstNonEmpty(String? first, String? second) {
+    final a = first?.trim() ?? '';
+    if (a.isNotEmpty) return a;
+    return second?.trim() ?? '';
+  }
+
+  String _monthLabel(int? sendTimeMs) {
+    if (sendTimeMs == null || sendTimeMs <= 0) return '更早';
+    final dt = DateTime.fromMillisecondsSinceEpoch(sendTimeMs);
+    final now = DateTime.now();
+    if (dt.year == now.year && dt.month == now.month) return '本月';
+    return '${dt.year}年${dt.month}月';
+  }
+
+  Widget _buildMediaTile(ChatThemeData theme, Message msg) {
+    final isVideo = msg.contentType == MessageType.video;
+    final rawLocal =
+        isVideo ? msg.videoElem?.snapshotPath : msg.pictureElem?.sourcePath;
+    final localPath = ImagePathResolver.resolveExisting(rawLocal);
+    final thumbUrl = isVideo
+        ? (msg.videoElem?.snapshotUrl?.trim() ?? '')
+        : _firstNonEmpty(
+            msg.pictureElem?.snapshotPicture?.url,
+            msg.pictureElem?.sourcePicture?.url,
+          );
+    final duration =
+        isVideo ? MessageFormatter.formatDuration(msg.videoElem?.duration) : '';
+
+    Widget fallbackIcon({required bool failed}) => Center(
+          child: Icon(
+            isVideo
+                ? Icons.videocam_outlined
+                : (failed
+                    ? Icons.broken_image_outlined
+                    : Icons.image_outlined),
+            color: isVideo ? Colors.white54 : theme.hintTextColor,
+            size: 22,
+          ),
+        );
+
+    Widget buildNet() => ExtendedImage.network(
+          thumbUrl,
+          fit: BoxFit.cover,
+          cache: true,
+          retries: 1,
+          timeRetry: const Duration(milliseconds: 500),
+          timeLimit: const Duration(seconds: 6),
+          loadStateChanged: (state) {
+            switch (state.extendedImageLoadState) {
+              case LoadState.loading:
+                return ColoredBox(
+                  color:
+                      isVideo ? const Color(0xFF1F1F1F) : theme.pageBackground,
+                );
+              case LoadState.failed:
+                return fallbackIcon(failed: true);
+              case LoadState.completed:
+                return null;
+            }
+          },
+        );
+
+    Widget media;
+    if (localPath != null) {
+      media = ExtendedImage.file(
+        File(localPath),
+        fit: BoxFit.cover,
+        loadStateChanged: (state) {
+          if (state.extendedImageLoadState == LoadState.failed) {
+            return thumbUrl.isNotEmpty
+                ? buildNet()
+                : fallbackIcon(failed: true);
+          }
+          return null;
+        },
+      );
+    } else if (thumbUrl.isNotEmpty) {
+      media = buildNet();
+    } else {
+      media = fallbackIcon(failed: false);
+    }
+
+    return GestureDetector(
+      onTap:
+          widget.onTapMessage != null ? () => widget.onTapMessage!(msg) : null,
+      child: ColoredBox(
+        color: isVideo ? const Color(0xFF1F1F1F) : theme.pageBackground,
+        child: Stack(
+          fit: StackFit.expand,
+          children: [
+            media,
+            if (isVideo)
+              Positioned(
+                left: 0,
+                right: 0,
+                bottom: 0,
+                child: Container(
+                  padding: const EdgeInsets.fromLTRB(5, 14, 5, 4),
+                  decoration: const BoxDecoration(
+                    gradient: LinearGradient(
+                      begin: Alignment.topCenter,
+                      end: Alignment.bottomCenter,
+                      colors: [
+                        Color(0x00000000),
+                        Color(0x99000000),
+                      ],
+                    ),
+                  ),
+                  child: Row(
+                    children: [
+                      const Icon(
+                        Icons.videocam,
+                        color: Colors.white,
+                        size: 14,
+                      ),
+                      const Spacer(),
+                      if (duration.isNotEmpty)
+                        Text(
+                          duration,
+                          style: const TextStyle(
+                            color: Colors.white,
+                            fontSize: 10.5,
+                            height: 1.1,
+                          ),
+                        ),
+                    ],
+                  ),
+                ),
+              ),
+          ],
+        ),
+      ),
+    );
+  }
+
   Widget _buildMediaGrid(ChatThemeData theme) {
+    // Group results by month while preserving original order.
+    final groups = <({String label, List<Message> items})>[];
+    final labelToIdx = <String, int>{};
+    for (final msg in _results) {
+      final label = _monthLabel(msg.sendTime);
+      final idx = labelToIdx[label];
+      if (idx == null) {
+        labelToIdx[label] = groups.length;
+        groups.add((label: label, items: <Message>[msg]));
+      } else {
+        groups[idx].items.add(msg);
+      }
+    }
+
     return Container(
       margin: const EdgeInsets.only(top: 10),
       color: theme.surfaceColor,
-      child: GridView.builder(
-        padding: const EdgeInsets.all(2),
-        gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
-          crossAxisCount: 4,
-          mainAxisSpacing: 2,
-          crossAxisSpacing: 2,
-        ),
-        itemCount: _results.length + (_loadingMore ? 1 : 0),
-        itemBuilder: (context, index) {
-          if (index >= _results.length) {
-            return const Center(child: CupertinoActivityIndicator(radius: 8));
-          }
-          final msg = _results[index];
-          final isVideo = msg.contentType == MessageType.video;
-          final thumbUrl = isVideo
-              ? msg.videoElem?.snapshotUrl
-              : (msg.pictureElem?.snapshotPicture?.url ??
-                  msg.pictureElem?.sourcePicture?.url);
-          return GestureDetector(
-            onTap: widget.onTapMessage != null
-                ? () => widget.onTapMessage!(msg)
-                : null,
-            child: ColoredBox(
-              color: theme.pageBackground,
-              child: Stack(
-                fit: StackFit.expand,
-                children: [
-                  if (thumbUrl != null && thumbUrl.isNotEmpty)
-                    Image.network(
-                      thumbUrl,
-                      fit: BoxFit.cover,
-                      errorBuilder: (_, __, ___) => Icon(
-                        isVideo
-                            ? Icons.videocam_outlined
-                            : Icons.broken_image_outlined,
-                        color: theme.hintTextColor,
-                      ),
-                    )
-                  else
-                    Icon(
-                      isVideo ? Icons.videocam_outlined : Icons.image_outlined,
-                      color: theme.hintTextColor,
-                    ),
-                  if (isVideo)
-                    const Align(
-                      alignment: Alignment.bottomLeft,
-                      child: Padding(
-                        padding: EdgeInsets.all(4),
-                        child: Icon(
-                          Icons.play_arrow_rounded,
-                          color: Colors.white,
-                          size: 18,
-                        ),
-                      ),
-                    ),
-                ],
+      child: CustomScrollView(
+        slivers: [
+          for (final group in groups) ...[
+            SliverToBoxAdapter(
+              child: Padding(
+                padding: const EdgeInsets.fromLTRB(12, 12, 12, 6),
+                child: Text(
+                  group.label,
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 13,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
               ),
             ),
-          );
-        },
+            SliverPadding(
+              padding: const EdgeInsets.symmetric(horizontal: 2),
+              sliver: SliverGrid(
+                gridDelegate: const SliverGridDelegateWithFixedCrossAxisCount(
+                  crossAxisCount: 4,
+                  mainAxisSpacing: 2,
+                  crossAxisSpacing: 2,
+                ),
+                delegate: SliverChildBuilderDelegate(
+                  (context, index) =>
+                      _buildMediaTile(theme, group.items[index]),
+                  childCount: group.items.length,
+                ),
+              ),
+            ),
+          ],
+          if (_loadingMore)
+            const SliverToBoxAdapter(
+              child: Padding(
+                padding: EdgeInsets.symmetric(vertical: 16),
+                child: Center(child: CupertinoActivityIndicator(radius: 9)),
+              ),
+            ),
+          const SliverToBoxAdapter(child: SizedBox(height: 24)),
+        ],
       ),
     );
   }
