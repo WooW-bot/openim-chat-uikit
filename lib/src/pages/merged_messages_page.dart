@@ -11,52 +11,90 @@ import '../widgets/wechat_avatar.dart';
 import 'image_viewer_page.dart';
 
 /// Read-only WeChat-style detail page for merged forward (`merger`) messages.
-class MergedMessagesPage extends StatelessWidget {
+class MergedMessagesPage extends StatefulWidget {
   const MergedMessagesPage({
     super.key,
     required this.mergeElem,
     this.onSaveImage,
+    this.onTapVideo,
   });
 
   final MergeElem mergeElem;
   final ValueChanged<ImageViewerItem>? onSaveImage;
+  final ValueChanged<Message>? onTapVideo;
+
+  @override
+  State<MergedMessagesPage> createState() => _MergedMessagesPageState();
+}
+
+class _MergedMessagesPageState extends State<MergedMessagesPage> {
+  late List<Message> _messages;
+  late List<ImageViewerItem> _galleryItems;
+  late Map<int, int> _indexToGalleryPos;
+  late Map<int, String?> _videoLocalPaths;
+
+  @override
+  void initState() {
+    super.initState();
+    _prepareMediaCache();
+  }
+
+  @override
+  void didUpdateWidget(covariant MergedMessagesPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.mergeElem != widget.mergeElem) {
+      _prepareMediaCache();
+    }
+  }
+
+  void _prepareMediaCache() {
+    _messages = widget.mergeElem.multiMessage ?? const <Message>[];
+    _galleryItems = <ImageViewerItem>[];
+    _indexToGalleryPos = <int, int>{};
+    _videoLocalPaths = <int, String?>{};
+
+    for (var i = 0; i < _messages.length; i++) {
+      final m = _messages[i];
+      if (m.contentType == MessageType.picture) {
+        final url = _firstNonEmpty(
+          m.pictureElem?.sourcePicture?.url,
+          m.pictureElem?.snapshotPicture?.url,
+        );
+        final thumbUrl = _firstNonEmpty(
+          m.pictureElem?.snapshotPicture?.url,
+          m.pictureElem?.sourcePicture?.url,
+        );
+        final localPath =
+            ImagePathResolver.resolveExisting(m.pictureElem?.sourcePath);
+        if (url.isEmpty && localPath == null) continue;
+        _indexToGalleryPos[i] = _galleryItems.length;
+        _galleryItems.add(
+          ImageViewerItem(
+            url: url,
+            thumbnailUrl: thumbUrl.isNotEmpty ? thumbUrl : null,
+            localPath: localPath,
+            heroTag: 'merged_${m.clientMsgID ?? i}_$i',
+          ),
+        );
+      } else if (m.contentType == MessageType.video) {
+        _videoLocalPaths[i] =
+            ImagePathResolver.resolveExisting(m.videoElem?.snapshotPath);
+      }
+    }
+  }
+
+  static String _firstNonEmpty(String? first, String? second) {
+    final a = first?.trim() ?? '';
+    if (a.isNotEmpty) return a;
+    return second?.trim() ?? '';
+  }
 
   @override
   Widget build(BuildContext context) {
     final theme = ChatThemeData.of(context);
-    final title = mergeElem.title?.trim().isNotEmpty == true
-        ? mergeElem.title!
+    final title = widget.mergeElem.title?.trim().isNotEmpty == true
+        ? widget.mergeElem.title!
         : '聊天记录';
-    final messages = mergeElem.multiMessage ?? const <Message>[];
-
-    // Pre-build gallery entries for all picture messages so users can swipe
-    // across images inside the merged record and save them.
-    final pictureIndices = <int>[];
-    final galleryItems = <ImageViewerItem>[];
-    for (var i = 0; i < messages.length; i++) {
-      final m = messages[i];
-      if (m.contentType != MessageType.picture) continue;
-      final url = _firstNonEmpty(
-        m.pictureElem?.sourcePicture?.url,
-        m.pictureElem?.snapshotPicture?.url,
-      );
-      final thumbUrl = _firstNonEmpty(
-        m.pictureElem?.snapshotPicture?.url,
-        m.pictureElem?.sourcePicture?.url,
-      );
-      final localPath =
-          ImagePathResolver.resolveExisting(m.pictureElem?.sourcePath);
-      if (url.isEmpty && localPath == null) continue;
-      pictureIndices.add(i);
-      galleryItems.add(
-        ImageViewerItem(
-          url: url,
-          thumbnailUrl: thumbUrl.isNotEmpty ? thumbUrl : null,
-          localPath: localPath,
-          heroTag: 'merged_${m.clientMsgID ?? i}_$i',
-        ),
-      );
-    }
 
     return Scaffold(
       backgroundColor: theme.surfaceColor,
@@ -82,7 +120,7 @@ class MergedMessagesPage extends StatelessWidget {
           ),
         ),
       ),
-      body: messages.isEmpty
+      body: _messages.isEmpty
           ? Center(
               child: Text(
                 '暂无消息内容',
@@ -91,7 +129,7 @@ class MergedMessagesPage extends StatelessWidget {
             )
           : ListView.separated(
               padding: const EdgeInsets.symmetric(vertical: 8),
-              itemCount: messages.length,
+              itemCount: _messages.length,
               separatorBuilder: (_, __) => Divider(
                 height: 0.5,
                 thickness: 0.5,
@@ -99,18 +137,10 @@ class MergedMessagesPage extends StatelessWidget {
                 color: theme.dividerColor,
               ),
               itemBuilder: (context, index) {
-                final msg = messages[index];
+                final msg = _messages[index];
                 final sender = msg.senderNickname?.trim().isNotEmpty == true
                     ? msg.senderNickname!
                     : (msg.sendID ?? '');
-                final picUrl = _firstNonEmpty(
-                  msg.pictureElem?.snapshotPicture?.url,
-                  msg.pictureElem?.sourcePicture?.url,
-                );
-                final galleryPos = pictureIndices.indexOf(index);
-                final localPath = galleryPos >= 0
-                    ? galleryItems[galleryPos].localPath
-                    : null;
 
                 return Padding(
                   padding: const EdgeInsets.symmetric(
@@ -157,33 +187,7 @@ class MergedMessagesPage extends StatelessWidget {
                               ],
                             ),
                             const SizedBox(height: 5),
-                            if (msg.contentType == MessageType.picture &&
-                                galleryPos >= 0)
-                              GestureDetector(
-                                onTap: () => ImageViewerPage.openGallery(
-                                  context,
-                                  items: galleryItems,
-                                  initialIndex: galleryPos,
-                                  onSaveImage: onSaveImage,
-                                ),
-                                child: Hero(
-                                  tag: galleryItems[galleryPos].heroTag!,
-                                  child: _buildThumbnail(
-                                    theme: theme,
-                                    url: picUrl,
-                                    localPath: localPath,
-                                  ),
-                                ),
-                              )
-                            else
-                              Text(
-                                MessageFormatter.bubbleText(msg),
-                                style: TextStyle(
-                                  color: theme.primaryTextColor,
-                                  fontSize: 15,
-                                  height: 1.35,
-                                ),
-                              ),
+                            _buildContent(context, theme, msg, index),
                           ],
                         ),
                       ),
@@ -195,10 +199,211 @@ class MergedMessagesPage extends StatelessWidget {
     );
   }
 
-  static String _firstNonEmpty(String? first, String? second) {
-    final a = first?.trim() ?? '';
-    if (a.isNotEmpty) return a;
-    return second?.trim() ?? '';
+  Widget _buildContent(
+    BuildContext context,
+    ChatThemeData theme,
+    Message msg,
+    int index,
+  ) {
+    final galleryPos = _indexToGalleryPos[index];
+    if (msg.contentType == MessageType.picture && galleryPos != null) {
+      final picUrl = _firstNonEmpty(
+        msg.pictureElem?.snapshotPicture?.url,
+        msg.pictureElem?.sourcePicture?.url,
+      );
+      final localPath = _galleryItems[galleryPos].localPath;
+      return GestureDetector(
+        onTap: () => ImageViewerPage.openGallery(
+          context,
+          items: _galleryItems,
+          initialIndex: galleryPos,
+          onSaveImage: widget.onSaveImage,
+        ),
+        child: Hero(
+          tag: _galleryItems[galleryPos].heroTag!,
+          child: _buildThumbnail(
+            theme: theme,
+            url: picUrl,
+            localPath: localPath,
+          ),
+        ),
+      );
+    }
+
+    if (msg.contentType == MessageType.video) {
+      return _buildVideoThumbnail(theme, msg, _videoLocalPaths[index]);
+    }
+
+    if (msg.contentType == MessageType.merger && msg.mergeElem != null) {
+      return _buildNestedMergerCard(context, theme, msg.mergeElem!);
+    }
+
+    return Text(
+      MessageFormatter.bubbleText(msg),
+      style: TextStyle(
+        color: theme.primaryTextColor,
+        fontSize: 15,
+        height: 1.35,
+      ),
+    );
+  }
+
+  Widget _buildVideoThumbnail(
+    ChatThemeData theme,
+    Message msg,
+    String? localSnapPath,
+  ) {
+    final elem = msg.videoElem;
+    final snapUrl = elem?.snapshotUrl?.trim() ?? '';
+    final duration = MessageFormatter.formatDuration(elem?.duration);
+    final hasSnap = localSnapPath != null || snapUrl.isNotEmpty;
+
+    return GestureDetector(
+      onTap: widget.onTapVideo != null ? () => widget.onTapVideo!(msg) : null,
+      child: ClipRRect(
+        borderRadius: BorderRadius.circular(5),
+        child: SizedBox(
+          width: 160,
+          height: 100,
+          child: Stack(
+            fit: StackFit.expand,
+            children: [
+              if (hasSnap)
+                _buildThumbnailImage(
+                  theme: theme,
+                  url: snapUrl,
+                  localPath: localSnapPath,
+                  darkPlaceholder: true,
+                )
+              else
+                const ColoredBox(color: Color(0xFF1F1F1F)),
+              const ColoredBox(color: Color(0x26000000)),
+              Center(
+                child: Container(
+                  width: 36,
+                  height: 36,
+                  decoration: BoxDecoration(
+                    color: const Color(0x66000000),
+                    shape: BoxShape.circle,
+                    border: Border.all(
+                      color: const Color(0xCCFFFFFF),
+                      width: 1.5,
+                    ),
+                  ),
+                  child: const Icon(
+                    Icons.play_arrow_rounded,
+                    color: Colors.white,
+                    size: 22,
+                  ),
+                ),
+              ),
+              if (duration.isNotEmpty)
+                Positioned(
+                  right: 6,
+                  bottom: 5,
+                  child: Container(
+                    padding: const EdgeInsets.symmetric(
+                      horizontal: 5,
+                      vertical: 1.5,
+                    ),
+                    decoration: BoxDecoration(
+                      color: const Color(0x88000000),
+                      borderRadius: BorderRadius.circular(3),
+                    ),
+                    child: Text(
+                      duration,
+                      style: const TextStyle(
+                        color: Colors.white,
+                        fontSize: 10.5,
+                        height: 1.15,
+                      ),
+                    ),
+                  ),
+                ),
+            ],
+          ),
+        ),
+      ),
+    );
+  }
+
+  Widget _buildNestedMergerCard(
+    BuildContext context,
+    ChatThemeData theme,
+    MergeElem nested,
+  ) {
+    final nestedTitle =
+        nested.title?.trim().isNotEmpty == true ? nested.title! : '聊天记录';
+    final abstracts =
+        (nested.abstractList ?? const <String>[]).take(3).toList();
+
+    return InkWell(
+      onTap: () => Navigator.of(context).push(
+        MaterialPageRoute(
+          builder: (_) => MergedMessagesPage(
+            mergeElem: nested,
+            onSaveImage: widget.onSaveImage,
+            onTapVideo: widget.onTapVideo,
+          ),
+        ),
+      ),
+      borderRadius: BorderRadius.circular(6),
+      child: Container(
+        width: 220,
+        decoration: BoxDecoration(
+          color: theme.pageBackground,
+          borderRadius: BorderRadius.circular(6),
+          border: Border.all(color: theme.dividerColor, width: 0.5),
+        ),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Padding(
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 6),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(
+                    nestedTitle,
+                    maxLines: 1,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                      color: theme.primaryTextColor,
+                      fontSize: 13.5,
+                      fontWeight: FontWeight.w500,
+                    ),
+                  ),
+                  if (abstracts.isNotEmpty) const SizedBox(height: 3),
+                  for (final line in abstracts)
+                    Text(
+                      line,
+                      maxLines: 1,
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(
+                        color: theme.secondaryTextColor,
+                        fontSize: 12,
+                        height: 1.3,
+                      ),
+                    ),
+                ],
+              ),
+            ),
+            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+            Padding(
+              padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 4),
+              child: Text(
+                '聊天记录',
+                style: TextStyle(
+                  color: theme.secondaryTextColor,
+                  fontSize: 11,
+                ),
+              ),
+            ),
+          ],
+        ),
+      ),
+    );
   }
 
   Widget _buildThumbnail({
@@ -206,13 +411,39 @@ class MergedMessagesPage extends StatelessWidget {
     required String url,
     required String? localPath,
   }) {
+    return ClipRRect(
+      borderRadius: BorderRadius.circular(5),
+      child: ConstrainedBox(
+        constraints: const BoxConstraints(
+          minWidth: 80,
+          minHeight: 80,
+          maxWidth: 160,
+          maxHeight: 200,
+        ),
+        child: _buildThumbnailImage(
+          theme: theme,
+          url: url,
+          localPath: localPath,
+        ),
+      ),
+    );
+  }
+
+  Widget _buildThumbnailImage({
+    required ChatThemeData theme,
+    required String url,
+    required String? localPath,
+    bool darkPlaceholder = false,
+  }) {
     Widget placeholder({required bool failed}) {
       return Material(
         type: MaterialType.transparency,
         child: Container(
           width: 140,
           height: 100,
-          color: theme.pageBackground,
+          color: darkPlaceholder
+              ? const Color(0xFF1F1F1F)
+              : theme.pageBackground,
           alignment: Alignment.center,
           child: failed
               ? Column(
@@ -221,13 +452,17 @@ class MergedMessagesPage extends StatelessWidget {
                     Icon(
                       Icons.broken_image_outlined,
                       size: 28,
-                      color: theme.hintTextColor,
+                      color: darkPlaceholder
+                          ? Colors.white54
+                          : theme.hintTextColor,
                     ),
                     const SizedBox(height: 4),
                     Text(
                       '图片加载失败',
                       style: TextStyle(
-                        color: theme.hintTextColor,
+                        color: darkPlaceholder
+                            ? Colors.white54
+                            : theme.hintTextColor,
                         fontSize: 11,
                       ),
                     ),
@@ -238,7 +473,9 @@ class MergedMessagesPage extends StatelessWidget {
                   height: 20,
                   child: CircularProgressIndicator(
                     strokeWidth: 2,
-                    color: theme.hintTextColor,
+                    color: darkPlaceholder
+                        ? Colors.white54
+                        : theme.hintTextColor,
                   ),
                 ),
         ),
@@ -266,9 +503,8 @@ class MergedMessagesPage extends StatelessWidget {
       );
     }
 
-    Widget image;
     if (localPath != null) {
-      image = ExtendedImage.file(
+      return ExtendedImage.file(
         File(localPath),
         fit: BoxFit.cover,
         loadStateChanged: (state) {
@@ -280,21 +516,7 @@ class MergedMessagesPage extends StatelessWidget {
           return null;
         },
       );
-    } else {
-      image = buildNetworkImage();
     }
-
-    return ClipRRect(
-      borderRadius: BorderRadius.circular(5),
-      child: ConstrainedBox(
-        constraints: const BoxConstraints(
-          minWidth: 80,
-          minHeight: 80,
-          maxWidth: 160,
-          maxHeight: 200,
-        ),
-        child: image,
-      ),
-    );
+    return buildNetworkImage();
   }
 }

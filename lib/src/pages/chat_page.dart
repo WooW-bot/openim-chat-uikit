@@ -1430,9 +1430,6 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<ConversationInfo?> _pickForwardTarget() async {
-    final conversations = await OpenIM.iMManager.conversationManager
-        .getConversationListSplit(offset: 0, count: 50);
-    if (!mounted) return null;
     final theme = ChatThemeData.of(context);
     return showModalBottomSheet<ConversationInfo>(
       context: context,
@@ -1441,93 +1438,7 @@ class _ChatPageState extends State<ChatPage> {
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
       ),
-      builder: (sheetCtx) => SafeArea(
-        child: ConstrainedBox(
-          constraints: BoxConstraints(
-            maxHeight: MediaQuery.sizeOf(sheetCtx).height * 0.65,
-          ),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              Padding(
-                padding: const EdgeInsets.symmetric(vertical: 14),
-                child: Text(
-                  '选择会话',
-                  style: TextStyle(
-                    color: theme.secondaryTextColor,
-                    fontSize: 13,
-                  ),
-                ),
-              ),
-              Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
-              Flexible(
-                child: conversations.isEmpty
-                    ? Padding(
-                        padding: const EdgeInsets.symmetric(vertical: 32),
-                        child: Text(
-                          '暂无会话',
-                          style: TextStyle(
-                            color: theme.hintTextColor,
-                            fontSize: 14,
-                          ),
-                        ),
-                      )
-                    : ListView.separated(
-                        shrinkWrap: true,
-                        itemCount: conversations.length,
-                        separatorBuilder: (_, __) => Divider(
-                          height: 0.5,
-                          thickness: 0.5,
-                          indent: 64,
-                          color: theme.dividerColor,
-                        ),
-                        itemBuilder: (_, i) {
-                          final c = conversations[i];
-                          final name = c.showName?.trim().isNotEmpty == true
-                              ? c.showName!
-                              : c.conversationID;
-                          return ListTile(
-                            leading: WeChatAvatar(
-                              url: c.faceURL,
-                              name: name,
-                              size: 36,
-                              radius: 5,
-                            ),
-                            title: Text(
-                              name,
-                              maxLines: 1,
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(color: theme.primaryTextColor),
-                            ),
-                            onTap: () => Navigator.pop(sheetCtx, c),
-                          );
-                        },
-                      ),
-              ),
-              ColoredBox(
-                color: theme.pageBackground,
-                child: const SizedBox(height: 8, width: double.infinity),
-              ),
-              InkWell(
-                onTap: () => Navigator.pop(sheetCtx),
-                child: SizedBox(
-                  height: 52,
-                  width: double.infinity,
-                  child: Center(
-                    child: Text(
-                      '取消',
-                      style: TextStyle(
-                        color: theme.primaryTextColor,
-                        fontSize: 16,
-                      ),
-                    ),
-                  ),
-                ),
-              ),
-            ],
-          ),
-        ),
-      ),
+      builder: (_) => const _ForwardTargetSheet(),
     );
   }
 
@@ -1670,6 +1581,7 @@ class _ChatPageState extends State<ChatPage> {
               builder: (_) => MergedMessagesPage(
                 mergeElem: elem,
                 onSaveImage: widget.onSaveImage,
+                onTapVideo: widget.onTapVideo,
               ),
             ),
           );
@@ -1816,6 +1728,253 @@ class _ChatPageState extends State<ChatPage> {
       actions: actions,
       isSelf: isSelf,
       onDismiss: () => _dismissMenuFn = null,
+    );
+  }
+}
+
+/// Paginated, searchable WeChat-style conversation picker used for forwarding.
+class _ForwardTargetSheet extends StatefulWidget {
+  const _ForwardTargetSheet();
+
+  @override
+  State<_ForwardTargetSheet> createState() => _ForwardTargetSheetState();
+}
+
+class _ForwardTargetSheetState extends State<_ForwardTargetSheet> {
+  static const int _pageSize = 50;
+
+  final TextEditingController _searchCtrl = TextEditingController();
+  final ScrollController _scrollCtrl = ScrollController();
+  final List<ConversationInfo> _conversations = <ConversationInfo>[];
+
+  bool _loading = false;
+  bool _hasMore = true;
+  String _query = '';
+
+  @override
+  void initState() {
+    super.initState();
+    _scrollCtrl.addListener(_onScroll);
+    _loadMore();
+  }
+
+  @override
+  void dispose() {
+    _scrollCtrl.removeListener(_onScroll);
+    _scrollCtrl.dispose();
+    _searchCtrl.dispose();
+    super.dispose();
+  }
+
+  void _onScroll() {
+    if (_scrollCtrl.position.pixels >=
+        _scrollCtrl.position.maxScrollExtent - 120) {
+      _loadMore();
+    }
+  }
+
+  Future<void> _loadMore() async {
+    if (_loading || !_hasMore) return;
+    setState(() => _loading = true);
+    try {
+      final page = await OpenIM.iMManager.conversationManager
+          .getConversationListSplit(
+        offset: _conversations.length,
+        count: _pageSize,
+      );
+      if (!mounted) return;
+      setState(() {
+        final seen = _conversations.map((c) => c.conversationID).toSet();
+        for (final c in page) {
+          if (seen.add(c.conversationID)) {
+            _conversations.add(c);
+          }
+        }
+        _hasMore = page.length >= _pageSize;
+        _loading = false;
+      });
+    } catch (_) {
+      if (!mounted) return;
+      setState(() => _loading = false);
+    }
+  }
+
+  List<ConversationInfo> get _filtered {
+    final q = _query.trim().toLowerCase();
+    if (q.isEmpty) return _conversations;
+    return _conversations.where((c) {
+      final name = (c.showName ?? '').toLowerCase();
+      final id = c.conversationID.toLowerCase();
+      return name.contains(q) || id.contains(q);
+    }).toList();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ChatThemeData.of(context);
+    final items = _filtered;
+    final viewInsetsBottom = MediaQuery.viewInsetsOf(context).bottom;
+
+    return Padding(
+      padding: EdgeInsets.only(bottom: viewInsetsBottom),
+      child: SafeArea(
+        child: ConstrainedBox(
+          constraints: BoxConstraints(
+            maxHeight: MediaQuery.sizeOf(context).height * 0.72,
+          ),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Padding(
+                padding: const EdgeInsets.symmetric(vertical: 14),
+                child: Text(
+                  '选择会话',
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 13,
+                  ),
+                ),
+              ),
+              Padding(
+                padding: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                child: TextField(
+                  controller: _searchCtrl,
+                  onChanged: (v) => setState(() => _query = v),
+                  style: TextStyle(
+                    color: theme.primaryTextColor,
+                    fontSize: 14,
+                  ),
+                  decoration: InputDecoration(
+                    hintText: '搜索会话',
+                    hintStyle: TextStyle(
+                      color: theme.hintTextColor,
+                      fontSize: 14,
+                    ),
+                    prefixIcon: Icon(
+                      Icons.search,
+                      size: 18,
+                      color: theme.hintTextColor,
+                    ),
+                    suffixIcon: _query.isNotEmpty
+                        ? IconButton(
+                            icon: Icon(
+                              Icons.close,
+                              size: 16,
+                              color: theme.hintTextColor,
+                            ),
+                            onPressed: () {
+                              _searchCtrl.clear();
+                              setState(() => _query = '');
+                            },
+                          )
+                        : null,
+                    isDense: true,
+                    filled: true,
+                    fillColor: theme.pageBackground,
+                    contentPadding: const EdgeInsets.symmetric(vertical: 8),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(6),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                ),
+              ),
+              Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+              Flexible(
+                child: items.isEmpty
+                    ? Padding(
+                        padding: const EdgeInsets.symmetric(vertical: 32),
+                        child: _loading
+                            ? SizedBox(
+                                width: 22,
+                                height: 22,
+                                child: CircularProgressIndicator(
+                                  strokeWidth: 2,
+                                  color: theme.hintTextColor,
+                                ),
+                              )
+                            : Text(
+                                _query.trim().isNotEmpty
+                                    ? '未找到匹配会话'
+                                    : '暂无会话',
+                                style: TextStyle(
+                                  color: theme.hintTextColor,
+                                  fontSize: 14,
+                                ),
+                              ),
+                      )
+                    : ListView.separated(
+                        controller: _scrollCtrl,
+                        shrinkWrap: true,
+                        itemCount: items.length + (_loading ? 1 : 0),
+                        separatorBuilder: (_, __) => Divider(
+                          height: 0.5,
+                          thickness: 0.5,
+                          indent: 64,
+                          color: theme.dividerColor,
+                        ),
+                        itemBuilder: (_, i) {
+                          if (i >= items.length) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 12),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 18,
+                                  height: 18,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                    color: theme.hintTextColor,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final c = items[i];
+                          final name = c.showName?.trim().isNotEmpty == true
+                              ? c.showName!
+                              : c.conversationID;
+                          return ListTile(
+                            leading: WeChatAvatar(
+                              url: c.faceURL,
+                              name: name,
+                              size: 36,
+                              radius: 5,
+                            ),
+                            title: Text(
+                              name,
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(color: theme.primaryTextColor),
+                            ),
+                            onTap: () => Navigator.pop(context, c),
+                          );
+                        },
+                      ),
+              ),
+              ColoredBox(
+                color: theme.pageBackground,
+                child: const SizedBox(height: 8, width: double.infinity),
+              ),
+              InkWell(
+                onTap: () => Navigator.pop(context),
+                child: SizedBox(
+                  height: 52,
+                  width: double.infinity,
+                  child: Center(
+                    child: Text(
+                      '取消',
+                      style: TextStyle(
+                        color: theme.primaryTextColor,
+                        fontSize: 16,
+                      ),
+                    ),
+                  ),
+                ),
+              ),
+            ],
+          ),
+        ),
+      ),
     );
   }
 }
