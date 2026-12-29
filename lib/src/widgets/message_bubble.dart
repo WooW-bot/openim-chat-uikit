@@ -18,6 +18,7 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     required this.isSelf,
     this.isHighlighted = false,
+    this.uploadProgress,
     this.showSenderName = false,
     this.showReadStatus = false,
     this.showMessageTime = false,
@@ -36,6 +37,7 @@ class MessageBubble extends StatelessWidget {
   final Message message;
   final bool isSelf;
   final bool isHighlighted;
+  final int? uploadProgress;
   final bool showSenderName;
   final bool showReadStatus;
   final bool showMessageTime;
@@ -624,7 +626,46 @@ class MessageBubble extends StatelessWidget {
       ),
       child: ClipRRect(
         borderRadius: radius,
-        child: image,
+        child: message.status == MessageStatus.sending
+            ? Stack(
+                fit: StackFit.expand,
+                children: [
+                  image,
+                  ColoredBox(
+                    color: const Color(0x4D000000),
+                    child: Center(
+                      child: Column(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          SizedBox(
+                            width: 24,
+                            height: 24,
+                            child: CircularProgressIndicator(
+                              strokeWidth: 2,
+                              value: uploadProgress != null
+                                  ? (uploadProgress! / 100.0).clamp(0.0, 1.0)
+                                  : null,
+                              color: Colors.white,
+                            ),
+                          ),
+                          if (uploadProgress != null) ...[
+                            const SizedBox(height: 4),
+                            Text(
+                              '$uploadProgress%',
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 11,
+                                fontWeight: FontWeight.w500,
+                              ),
+                            ),
+                          ],
+                        ],
+                      ),
+                    ),
+                  ),
+                ],
+              )
+            : image,
       ),
     );
 

@@ -49,6 +49,7 @@ class ChatPage extends StatefulWidget {
     this.onTapVoice,
     this.onTapAvatar,
     this.onTapLink,
+    this.onSaveImage,
     this.onMessageLongPress,
     this.customMessageBuilder,
   });
@@ -94,6 +95,7 @@ class ChatPage extends StatefulWidget {
   final ValueChanged<Message>? onTapVoice;
   final ValueChanged<Message>? onTapAvatar;
   final ValueChanged<String>? onTapLink;
+  final Future<void> Function(ImageViewerItem item)? onSaveImage;
   final ValueChanged<Message>? onMessageLongPress;
   final Widget? Function(BuildContext context, Message message, bool isSelf)?
       customMessageBuilder;
@@ -672,16 +674,20 @@ class _ChatPageState extends State<ChatPage> {
                   final quoteRevoked = targetQuoteMsg?.contentType ==
                       MessageType.revokeMessageNotification;
                   final quoteTargetId = targetQuoteMsg?.clientMsgID;
-                  final bubble = MessageBubble(
-                    key: msgId != null ? ValueKey(msgId) : null,
-                    message: msg,
-                    isSelf: isSelf,
-                    isHighlighted:
-                        msgId != null && msgId == _highlightedMsgId,
-                    quoteRevoked: quoteRevoked,
-                    onTapQuote: (quoteTargetId != null &&
-                            quoteTargetId.isNotEmpty &&
-                            !quoteRevoked)
+                  final isUploadingPic =
+                      msg.contentType == MessageType.picture &&
+                          msg.status == MessageStatus.sending;
+                  Widget buildBubble(int? progress) => MessageBubble(
+                        key: msgId != null ? ValueKey(msgId) : null,
+                        message: msg,
+                        isSelf: isSelf,
+                        isHighlighted:
+                            msgId != null && msgId == _highlightedMsgId,
+                        uploadProgress: progress,
+                        quoteRevoked: quoteRevoked,
+                        onTapQuote: (quoteTargetId != null &&
+                                quoteTargetId.isNotEmpty &&
+                                !quoteRevoked)
                         ? () => _scrollToMessageId(quoteTargetId)
                         : null,
                     showSenderName: isGroup && !isSelf,
@@ -723,6 +729,15 @@ class _ChatPageState extends State<ChatPage> {
                             }
                           },
                   );
+                  final bubble = isUploadingPic
+                      ? ValueListenableBuilder<int>(
+                          valueListenable:
+                              widget.controller.uploadProgressTick,
+                          builder: (_, __, ___) => buildBubble(
+                            widget.controller.uploadProgressOf(msg),
+                          ),
+                        )
+                      : buildBubble(null);
 
                   final row = isSelectable
                       ? GestureDetector(
@@ -1564,6 +1579,9 @@ class _ChatPageState extends State<ChatPage> {
             context,
             items: items,
             initialIndex: idx >= 0 ? idx : 0,
+            onSaveImage: widget.onSaveImage != null
+                ? (item) => widget.onSaveImage!(item)
+                : null,
           );
         }
       case MessageType.merger:

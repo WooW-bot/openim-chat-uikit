@@ -23,33 +23,45 @@ class ImageViewerItem {
 
 /// Full-screen WeChat-style image gallery with:
 /// - left/right swipe across multiple images ([ExtendedImageGesturePageView])
-/// - pinch-to-zoom
+/// - pinch-to-zoom & smooth double-tap zoom/reset
 /// - vertical drag-down to dismiss ([ExtendedImageSlidePage])
 /// - [Hero] transition matching [MessageBubble]
-/// - disk caching via `extended_image` + local file priority
+/// - local file priority with automatic fallback to remote URL on failure
+/// - progressive thumbnail preview while the full-resolution image loads
+/// - optional [onSaveImage] hook for host-provided gallery saving
 class ImageViewerPage extends StatefulWidget {
   const ImageViewerPage({
     super.key,
     required this.items,
     this.initialIndex = 0,
+    this.onSaveImage,
   });
 
   final List<ImageViewerItem> items;
   final int initialIndex;
+  final ValueChanged<ImageViewerItem>? onSaveImage;
 
   /// Opens a single image (kept for simple callers).
   static Future<void> open(
     BuildContext context,
     String url, {
+    String? thumbnailUrl,
     String? localPath,
     String? heroTag,
+    ValueChanged<ImageViewerItem>? onSaveImage,
   }) {
     return openGallery(
       context,
       items: [
-        ImageViewerItem(url: url, localPath: localPath, heroTag: heroTag),
+        ImageViewerItem(
+          url: url,
+          thumbnailUrl: thumbnailUrl,
+          localPath: localPath,
+          heroTag: heroTag,
+        ),
       ],
       initialIndex: 0,
+      onSaveImage: onSaveImage,
     );
   }
 
@@ -58,6 +70,7 @@ class ImageViewerPage extends StatefulWidget {
     BuildContext context, {
     required List<ImageViewerItem> items,
     int initialIndex = 0,
+    ValueChanged<ImageViewerItem>? onSaveImage,
   }) {
     if (items.isEmpty) return Future.value();
     final safeIndex = initialIndex.clamp(0, items.length - 1);
@@ -68,6 +81,7 @@ class ImageViewerPage extends StatefulWidget {
         pageBuilder: (_, __, ___) => ImageViewerPage(
           items: items,
           initialIndex: safeIndex,
+          onSaveImage: onSaveImage,
         ),
         transitionsBuilder: (_, animation, __, child) {
           return FadeTransition(opacity: animation, child: child);
@@ -80,8 +94,12 @@ class ImageViewerPage extends StatefulWidget {
   State<ImageViewerPage> createState() => _ImageViewerPageState();
 }
 
-class _ImageViewerPageState extends State<ImageViewerPage> {
+class _ImageViewerPageState extends State<ImageViewerPage>
+    with SingleTickerProviderStateMixin {
   late final ExtendedPageController _pageController;
+  late final AnimationController _doubleTapController;
+  Animation<double>? _doubleTapAnimation;
+  VoidCallback? _doubleTapListener;
   late int _currentIndex;
   final GlobalKey<ExtendedImageSlidePageState> _slidePageKey =
       GlobalKey<ExtendedImageSlidePageState>();
@@ -94,12 +112,47 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       initialPage: _currentIndex,
       pageSpacing: 24,
     );
+    _doubleTapController = AnimationController(
+      duration: const Duration(milliseconds: 180),
+      vsync: this,
+    );
   }
 
   @override
   void dispose() {
+    if (_doubleTapListener != null) {
+      _doubleTapAnimation?.removeListener(_doubleTapListener!);
+    }
+    _doubleTapController.dispose();
     _pageController.dispose();
     super.dispose();
+  }
+
+  void _handleDoubleTap(ExtendedImageGestureState state) {
+    final pointerDownPosition = state.pointerDownPosition;
+    final begin = state.gestureDetails?.totalScale ?? 1.0;
+    final end = begin > 1.2 ? 1.0 : 2.5;
+
+    if (_doubleTapListener != null) {
+      _doubleTapAnimation?.removeListener(_doubleTapListener!);
+    }
+    _doubleTapController
+      ..stop()
+      ..reset();
+
+    _doubleTapAnimation = _doubleTapController.drive(
+      Tween<double>(begin: begin, end: end).chain(
+        CurveTween(curve: Curves.easeOutCubic),
+      ),
+    );
+    _doubleTapListener = () {
+      state.handleDoubleTap(
+        scale: _doubleTapAnimation!.value,
+        doubleTapPosition: pointerDownPosition,
+      );
+    };
+    _doubleTapAnimation!.addListener(_doubleTapListener!);
+    _doubleTapController.forward();
   }
 
   @override
@@ -107,6 +160,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     final screenW = MediaQuery.sizeOf(context).width;
     final dpr = MediaQuery.devicePixelRatioOf(context);
     final cacheWidth = (screenW * dpr).round();
+    final currentItem = widget.items[_currentIndex];
 
     return ExtendedImageSlidePage(
       key: _slidePageKey,
@@ -160,9 +214,24 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
                         )
                       else
                         const SizedBox.shrink(),
-                      IconButton(
-                        icon: const Icon(Icons.close, color: Colors.white),
-                        onPressed: () => Navigator.of(context).pop(),
+                      Row(
+                        mainAxisSize: MainAxisSize.min,
+                        children: [
+                          if (widget.onSaveImage != null)
+                            IconButton(
+                              tooltip: '保存图片',
+                              icon: const Icon(
+                                Icons.download_rounded,
+                                color: Colors.white,
+                              ),
+                              onPressed: () =>
+                                  widget.onSaveImage!(currentItem),
+                            ),
+                          IconButton(
+                            icon: const Icon(Icons.close, color: Colors.white),
+                            onPressed: () => Navigator.of(context).pop(),
+                          ),
+                        ],
                       ),
                     ],
                   ),
@@ -186,19 +255,21 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
     );
   }
 
-  Widget _buildItemImage(ImageViewerItem item, int cacheWidth) {
-    final resolvedLocal = ImagePathResolver.resolveExisting(item.localPath);
-    if (resolvedLocal != null) {
-      return ExtendedImage.file(
-        File(resolvedLocal),
-        fit: BoxFit.contain,
-        mode: ExtendedImageMode.gesture,
-        enableSlideOutPage: true,
-        cacheWidth: cacheWidth,
-        gaplessPlayback: true,
-        initGestureConfigHandler: _gestureConfig,
+  Widget _buildNetworkImage(ImageViewerItem item, int cacheWidth) {
+    final hasUrl = item.url.isNotEmpty;
+    if (!hasUrl) {
+      return const Center(
+        child: Icon(
+          Icons.broken_image_outlined,
+          color: Colors.white54,
+          size: 48,
+        ),
       );
     }
+
+    final thumbUrl = item.thumbnailUrl?.trim();
+    final hasDistinctThumb =
+        thumbUrl != null && thumbUrl.isNotEmpty && thumbUrl != item.url;
 
     return ExtendedImage.network(
       item.url,
@@ -211,6 +282,7 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
       clearMemoryCacheIfFailed: true,
       handleLoadingProgress: true,
       initGestureConfigHandler: _gestureConfig,
+      onDoubleTap: _handleDoubleTap,
       loadStateChanged: (ExtendedImageState state) {
         switch (state.extendedImageLoadState) {
           case LoadState.loading:
@@ -218,12 +290,33 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
             final ratio = chunk?.expectedTotalBytes != null
                 ? chunk!.cumulativeBytesLoaded / chunk.expectedTotalBytes!
                 : null;
-            return Center(
+            final spinner = Center(
               child: CircularProgressIndicator(
                 strokeWidth: 2,
                 value: ratio,
                 color: Colors.white,
               ),
+            );
+            if (!hasDistinctThumb) return spinner;
+            return Stack(
+              fit: StackFit.expand,
+              children: [
+                ExtendedImage.network(
+                  thumbUrl,
+                  fit: BoxFit.contain,
+                  cache: true,
+                  cacheRawData: true,
+                  gaplessPlayback: true,
+                  loadStateChanged: (thumbState) {
+                    if (thumbState.extendedImageLoadState ==
+                        LoadState.completed) {
+                      return null;
+                    }
+                    return const SizedBox.shrink();
+                  },
+                ),
+                spinner,
+              ],
             );
           case LoadState.completed:
             return null;
@@ -239,5 +332,31 @@ class _ImageViewerPageState extends State<ImageViewerPage> {
         }
       },
     );
+  }
+
+  Widget _buildItemImage(ImageViewerItem item, int cacheWidth) {
+    final resolvedLocal = ImagePathResolver.resolveExisting(item.localPath);
+    if (resolvedLocal != null) {
+      return ExtendedImage.file(
+        File(resolvedLocal),
+        fit: BoxFit.contain,
+        mode: ExtendedImageMode.gesture,
+        enableSlideOutPage: true,
+        cacheWidth: cacheWidth,
+        gaplessPlayback: true,
+        clearMemoryCacheIfFailed: true,
+        initGestureConfigHandler: _gestureConfig,
+        onDoubleTap: _handleDoubleTap,
+        loadStateChanged: (ExtendedImageState state) {
+          if (state.extendedImageLoadState == LoadState.failed) {
+            state.imageProvider.evict();
+            return _buildNetworkImage(item, cacheWidth);
+          }
+          return null;
+        },
+      );
+    }
+
+    return _buildNetworkImage(item, cacheWidth);
   }
 }

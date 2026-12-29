@@ -3,6 +3,7 @@ import 'dart:convert';
 import 'dart:io';
 
 import 'package:file_picker/file_picker.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_image_compress/flutter_image_compress.dart';
@@ -11,6 +12,7 @@ import 'package:image_picker/image_picker.dart';
 import 'package:just_audio/just_audio.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 import 'package:openim_chat_uikit_live/openim_chat_uikit_live.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:record/record.dart';
 import 'package:url_launcher/url_launcher.dart';
 
@@ -480,6 +482,54 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _saveImageToDocuments(ImageViewerItem item) async {
+    try {
+      final dir = await getApplicationDocumentsDirectory();
+      final saveDir = Directory('${dir.path}/saved_images');
+      if (!saveDir.existsSync()) {
+        saveDir.createSync(recursive: true);
+      }
+      final name = 'img_${DateTime.now().millisecondsSinceEpoch}.jpg';
+      final dest = File('${saveDir.path}/$name');
+      final localPath = item.localPath;
+      if (localPath != null &&
+          localPath.isNotEmpty &&
+          File(localPath).existsSync()) {
+        await File(localPath).copy(dest.path);
+      } else if (item.url.isNotEmpty) {
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 15);
+        try {
+          final req = await client.getUrl(Uri.parse(item.url));
+          final res = await req.close();
+          if (res.statusCode != HttpStatus.ok) {
+            throw HttpException('HTTP ${res.statusCode}');
+          }
+          final bytes = await consolidateHttpClientResponseBytes(res);
+          await dest.writeAsBytes(bytes);
+        } finally {
+          client.close();
+        }
+      } else {
+        throw StateError('no image source');
+      }
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          SnackBar(
+            content: Text('已保存图片：$name'),
+            duration: const Duration(seconds: 2),
+          ),
+        );
+    } catch (e) {
+      if (!mounted) return;
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(SnackBar(content: Text('保存失败: $e')));
+    }
+  }
+
   void _openChat(ConversationInfo info, {Message? initialJumpMessage}) {
     final initialUnreadCount = info.unreadCount;
     final initialGroupAtType = info.groupAtType ?? GroupAtType.atNormal;
@@ -507,14 +557,42 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               initialUnreadCount: initialUnreadCount,
               initialGroupAtType: initialGroupAtType,
               onPickImages: () async {
-                final picked = await ImagePicker().pickMultiImage(
-                  maxWidth: 1920,
-                  imageQuality: 80,
+                final sendOriginal = await showModalBottomSheet<bool>(
+                  context: context,
+                  builder: (sheetCtx) => SafeArea(
+                    child: Column(
+                      mainAxisSize: MainAxisSize.min,
+                      children: [
+                        ListTile(
+                          leading: const Icon(Icons.photo_library_outlined),
+                          title: const Text('选择图片（压缩）'),
+                          onTap: () => Navigator.pop(sheetCtx, false),
+                        ),
+                        ListTile(
+                          leading: const Icon(Icons.hd_outlined),
+                          title: const Text('发送原图'),
+                          onTap: () => Navigator.pop(sheetCtx, true),
+                        ),
+                        ListTile(
+                          title: const Text('取消', textAlign: TextAlign.center),
+                          onTap: () => Navigator.pop(sheetCtx),
+                        ),
+                      ],
+                    ),
+                  ),
                 );
+                if (sendOriginal == null) return const [];
+                final picked = sendOriginal
+                    ? await ImagePicker().pickMultiImage()
+                    : await ImagePicker().pickMultiImage(
+                        maxWidth: 1920,
+                        imageQuality: 80,
+                      );
                 return Future.wait(
                   picked.map((e) => _normalizeImage(e.path)),
                 );
               },
+              onSaveImage: _saveImageToDocuments,
               onTakePhoto: () async {
                 final picked = await ImagePicker().pickImage(
                   source: ImageSource.camera,

@@ -53,6 +53,15 @@ class ChatController extends ChangeNotifier {
           _applyConversationBurnState(list);
         }
       });
+      _progressSub = eventBridge.msgSendProgress.listen((ev) {
+        if (_disposed) return;
+        if (ev.progress >= 100) {
+          _uploadProgress.remove(ev.clientMsgID);
+        } else {
+          _uploadProgress[ev.clientMsgID] = ev.progress.clamp(0, 99);
+        }
+        uploadProgressTick.value++;
+      });
     }
   }
 
@@ -90,10 +99,19 @@ class ChatController extends ChangeNotifier {
     (enabled: false, burnDuration: 30),
   );
   final ValueNotifier<int> burnRemainingTick = ValueNotifier<int>(0);
+  final ValueNotifier<int> uploadProgressTick = ValueNotifier<int>(0);
 
+  final Map<String, int> _uploadProgress = {};
   final Map<String, int> _burnDeadlinesMs = {};
   final Set<String> _pendingBurnIncomingIds = {};
   Timer? _burnTicker;
+
+  /// Returns upload progress (`0..99`) for [msg] while uploading, or `null`.
+  int? uploadProgressOf(Message msg) {
+    final id = msg.clientMsgID;
+    if (id == null) return null;
+    return _uploadProgress[id];
+  }
 
   /// Returns remaining seconds before [msg] self-destructs, or `null` if it
   /// is not actively burning.
@@ -130,6 +148,7 @@ class ChatController extends ChangeNotifier {
   StreamSubscription<BlacklistInfo>? _blackAddSub;
   StreamSubscription<BlacklistInfo>? _blackDelSub;
   StreamSubscription<List<ConversationInfo>>? _convChangedSub;
+  StreamSubscription<({String clientMsgID, int progress})>? _progressSub;
 
   Timer? _typingTimeoutTimer;
   Timer? _typingDebounceTimer;
@@ -660,6 +679,10 @@ class ChatController extends ChangeNotifier {
     } catch (e, stack) {
       debugPrint('ChatController._uploadAndSendDraft failed: $e\n$stack');
       if (_disposed) return;
+      final failedId = draft.clientMsgID;
+      if (failedId != null && _uploadProgress.remove(failedId) != null) {
+        uploadProgressTick.value++;
+      }
       _error = e;
       draft.status = MessageStatus.failed;
       final raw = e.toString();
@@ -1264,6 +1287,8 @@ class ChatController extends ChangeNotifier {
     _blackAddSub?.cancel();
     _blackDelSub?.cancel();
     _convChangedSub?.cancel();
+    _progressSub?.cancel();
+    _uploadProgress.clear();
     _burnTicker?.cancel();
     _burnDeadlinesMs.clear();
     _pendingBurnIncomingIds.clear();
@@ -1279,6 +1304,7 @@ class ChatController extends ChangeNotifier {
     groupMuteCheckTick.dispose();
     privateChatState.dispose();
     burnRemainingTick.dispose();
+    uploadProgressTick.dispose();
     super.dispose();
   }
 }

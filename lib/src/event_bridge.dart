@@ -30,6 +30,8 @@ class UIKitEventBridge {
   final _blackDeleted = StreamController<BlacklistInfo>.broadcast();
   final _friendApplicationAdded =
       StreamController<FriendApplicationInfo>.broadcast();
+  final _msgSendProgress =
+      StreamController<({String clientMsgID, int progress})>.broadcast();
 
   bool _installed = false;
 
@@ -53,6 +55,8 @@ class UIKitEventBridge {
   Stream<BlacklistInfo> get blackDeleted => _blackDeleted.stream;
   Stream<FriendApplicationInfo> get friendApplicationAdded =>
       _friendApplicationAdded.stream;
+  Stream<({String clientMsgID, int progress})> get msgSendProgress =>
+      _msgSendProgress.stream;
 
   /// Registers SDK listeners on [OpenIM.iMManager]. Safe to call multiple times.
   Future<void> install() async {
@@ -130,6 +134,19 @@ class UIKitEventBridge {
           },
         ),
       ),
+      Future<void>.microtask(() {
+        OpenIM.iMManager.messageManager.setMsgSendProgressListener(
+          OnMsgSendProgressListener(
+            onProgress: (clientMsgID, progress) {
+              if (!_msgSendProgress.isClosed) {
+                _msgSendProgress.add(
+                  (clientMsgID: clientMsgID, progress: progress),
+                );
+              }
+            },
+          ),
+        );
+      }),
     ]);
   }
 
@@ -151,6 +168,7 @@ class UIKitEventBridge {
       _blackAdded.close(),
       _blackDeleted.close(),
       _friendApplicationAdded.close(),
+      _msgSendProgress.close(),
     ]);
   }
 }
