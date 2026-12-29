@@ -273,48 +273,14 @@ class _UserProfilePageState extends State<UserProfilePage> {
 
   Future<void> _sendFriendRequest() async {
     if (_addingFriend || _userID.isEmpty) return;
-    final ctrl = TextEditingController();
     final reason = await showDialog<String>(
       context: context,
-      builder: (dialogContext) {
-        final theme = ChatThemeData.of(dialogContext);
-        return AlertDialog(
-          backgroundColor: theme.surfaceColor,
-          surfaceTintColor: Colors.transparent,
-          title: Text(
-            '申请添加好友',
-            style: TextStyle(color: theme.primaryTextColor),
-          ),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            style: TextStyle(color: theme.primaryTextColor),
-            decoration: InputDecoration(
-              hintText: '验证消息（选填）',
-              hintStyle: TextStyle(color: theme.hintTextColor),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(
-                '取消',
-                style: TextStyle(color: theme.secondaryTextColor),
-              ),
-            ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, ctrl.text.trim()),
-              child: Text(
-                '发送',
-                style: TextStyle(color: theme.primaryColor),
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (_) => const _WeChatInputDialog(
+        title: '申请添加好友',
+        hintText: '验证消息（选填）',
+        confirmLabel: '发送',
+      ),
     );
-    ctrl.dispose();
     if (reason == null || !mounted) return;
 
     setState(() => _addingFriend = true);
@@ -343,48 +309,15 @@ class _UserProfilePageState extends State<UserProfilePage> {
   }
 
   Future<void> _editRemark() async {
-    final ctrl = TextEditingController(text: _remark);
     final result = await showDialog<String>(
       context: context,
-      builder: (dialogContext) {
-        final theme = ChatThemeData.of(dialogContext);
-        return AlertDialog(
-          backgroundColor: theme.surfaceColor,
-          surfaceTintColor: Colors.transparent,
-          title: Text(
-            '设置备注',
-            style: TextStyle(color: theme.primaryTextColor),
-          ),
-          content: TextField(
-            controller: ctrl,
-            autofocus: true,
-            style: TextStyle(color: theme.primaryTextColor),
-            decoration: InputDecoration(
-              hintText: '输入备注名',
-              hintStyle: TextStyle(color: theme.hintTextColor),
-            ),
-          ),
-          actions: [
-            TextButton(
-              onPressed: () => Navigator.pop(dialogContext),
-              child: Text(
-                '取消',
-                style: TextStyle(color: theme.secondaryTextColor),
-              ),
-            ),
-            TextButton(
-              onPressed: () =>
-                  Navigator.pop(dialogContext, ctrl.text.trim()),
-              child: Text(
-                '保存',
-                style: TextStyle(color: theme.primaryColor),
-              ),
-            ),
-          ],
-        );
-      },
+      builder: (_) => _WeChatInputDialog(
+        title: '设置备注',
+        initialValue: _remark,
+        hintText: '输入备注名',
+        confirmLabel: '保存',
+      ),
     );
-    ctrl.dispose();
     if (result == null || _userID.isEmpty) return;
 
     await OpenIM.iMManager.friendshipManager.updateFriends(
@@ -691,6 +624,74 @@ class _UserProfilePageState extends State<UserProfilePage> {
           ],
         ],
       ),
+    );
+  }
+}
+
+/// Self-owning input dialog so [TextEditingController] is disposed only after
+/// the dialog route's exit animation completes.
+class _WeChatInputDialog extends StatefulWidget {
+  const _WeChatInputDialog({
+    required this.title,
+    required this.hintText,
+    required this.confirmLabel,
+    this.initialValue = '',
+  });
+
+  final String title;
+  final String hintText;
+  final String confirmLabel;
+  final String initialValue;
+
+  @override
+  State<_WeChatInputDialog> createState() => _WeChatInputDialogState();
+}
+
+class _WeChatInputDialogState extends State<_WeChatInputDialog> {
+  late final TextEditingController _ctrl =
+      TextEditingController(text: widget.initialValue);
+
+  @override
+  void dispose() {
+    _ctrl.dispose();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final theme = ChatThemeData.of(context);
+    return AlertDialog(
+      backgroundColor: theme.surfaceColor,
+      surfaceTintColor: Colors.transparent,
+      title: Text(
+        widget.title,
+        style: TextStyle(color: theme.primaryTextColor),
+      ),
+      content: TextField(
+        controller: _ctrl,
+        autofocus: true,
+        style: TextStyle(color: theme.primaryTextColor),
+        decoration: InputDecoration(
+          hintText: widget.hintText,
+          hintStyle: TextStyle(color: theme.hintTextColor),
+        ),
+      ),
+      actions: [
+        TextButton(
+          onPressed: () => Navigator.pop(context),
+          child: Text(
+            '取消',
+            style: TextStyle(color: theme.secondaryTextColor),
+          ),
+        ),
+        TextButton(
+          onPressed: () => Navigator.pop(context, _ctrl.text.trim()),
+          child: Text(
+            widget.confirmLabel,
+            style: TextStyle(color: theme.primaryColor),
+          ),
+        ),
+      ],
     );
   }
 }
