@@ -72,8 +72,10 @@ class ChatController extends ChangeNotifier {
   final int pageSize;
 
   static const Duration _reEditWindow = Duration(minutes: 5);
+  static const Duration _ambiguousFailureGrace = Duration(seconds: 2);
 
   final List<Message> _messages = [];
+  final Map<String, Timer> _pendingFailureTimers = {};
   final Set<String> _readClientMsgIDs = {};
   final Map<
       String,
@@ -688,6 +690,39 @@ class ChatController extends ChangeNotifier {
     if (failedId != null && _uploadProgress.remove(failedId) != null) {
       uploadProgressTick.value++;
     }
+    final raw = e.toString();
+    final lower = raw.toLowerCase();
+    final isAmbiguous = failedId != null &&
+        !lower.contains('mute') &&
+        !raw.contains('禁言') &&
+        !lower.contains('black') &&
+        !raw.contains('黑名单') &&
+        !lower.contains('server error:') &&
+        !lower.contains('no such file') &&
+        (lower.contains('timeout') ||
+            lower.contains('channel closed') ||
+            lower.contains('disconnected') ||
+            lower.contains('broken pipe') ||
+            lower.contains('connection reset'));
+
+    if (isAmbiguous) {
+      _pendingFailureTimers.remove(failedId)?.cancel();
+      _pendingFailureTimers[failedId] = Timer(_ambiguousFailureGrace, () {
+        _pendingFailureTimers.remove(failedId);
+        if (_disposed) return;
+        final idx = _messages.indexWhere((m) => m.clientMsgID == failedId);
+        if (idx < 0 || _messages[idx].status == MessageStatus.succeeded) {
+          return;
+        }
+        _applySendFailure(_messages[idx], e);
+      });
+      return;
+    }
+
+    _applySendFailure(message, e);
+  }
+
+  void _applySendFailure(Message message, Object e) {
     _error = e;
     message.status = MessageStatus.failed;
     final raw = e.toString();
@@ -734,6 +769,10 @@ class ChatController extends ChangeNotifier {
   }) async {
     if (_disposed || message.status != MessageStatus.failed) return;
 
+    final msgId = message.clientMsgID;
+    if (msgId != null) {
+      _pendingFailureTimers.remove(msgId)?.cancel();
+    }
     _beginSend();
     message.status = MessageStatus.sending;
     _safeNotify();
@@ -1013,6 +1052,7 @@ class ChatController extends ChangeNotifier {
   }
 
   void _removeByClientMsgID(String id) {
+    _pendingFailureTimers.remove(id)?.cancel();
     final idx = _messages.indexWhere((m) => m.clientMsgID == id);
     if (idx >= 0) {
       _messages.removeAt(idx);
@@ -1025,6 +1065,7 @@ class ChatController extends ChangeNotifier {
 
   void _replaceByClientMsgID(String? id, Message replacement) {
     if (id == null) return;
+    _pendingFailureTimers.remove(id)?.cancel();
     final idx = _messages.indexWhere((m) => m.clientMsgID == id);
     if (idx >= 0) {
       final wasRead = _messages[idx].isRead == true ||
@@ -1291,6 +1332,10 @@ class ChatController extends ChangeNotifier {
     _convChangedSub?.cancel();
     _progressSub?.cancel();
     _uploadProgress.clear();
+    for (final timer in _pendingFailureTimers.values) {
+      timer.cancel();
+    }
+    _pendingFailureTimers.clear();
     _burnTicker?.cancel();
     _burnDeadlinesMs.clear();
     _pendingBurnIncomingIds.clear();
