@@ -152,15 +152,28 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   }
 
   Future<void> _loadMembers() async {
+    final gid = widget.conversation.groupID;
+    if (gid == null || gid.isEmpty) return;
     try {
       final list = await OpenIM.iMManager.groupManager.getGroupMemberList(
-        groupID: widget.conversation.groupID!,
-        count: 10,
+        groupID: gid,
+        count: 100,
       );
+      final merged = [...list];
+      final selfId = OpenIM.iMManager.userID;
+      if (selfId.isNotEmpty && !merged.any((m) => m.userID == selfId)) {
+        try {
+          final selfList =
+              await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+            groupID: gid,
+            userIDList: [selfId],
+          );
+          merged.addAll(selfList);
+        } catch (_) {}
+      }
       if (!mounted) return;
-      final sorted = [...list]
-        ..sort((a, b) => (b.roleLevel ?? 0).compareTo(a.roleLevel ?? 0));
-      setState(() => _members = sorted);
+      merged.sort((a, b) => (b.roleLevel ?? 0).compareTo(a.roleLevel ?? 0));
+      setState(() => _members = merged);
     } catch (_) {}
   }
 
@@ -777,7 +790,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                       spacing: 14,
                       runSpacing: 12,
                       children: [
-                        for (final m in _members)
+                        for (final m in _members.take(10))
                           SizedBox(
                             width: 52,
                             child: Column(
@@ -795,7 +808,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                                     ),
                                     if (m.roleLevel == 100 || m.roleLevel == 60)
                                       Positioned(
-                                        bottom: -2,
+                                        bottom: -1,
                                         child: Container(
                                           padding: const EdgeInsets.symmetric(
                                             horizontal: 4,
@@ -825,7 +838,7 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
                                       ),
                                   ],
                                 ),
-                                const SizedBox(height: 4),
+                                const SizedBox(height: 6),
                                 Text(
                                   m.nickname?.trim().isNotEmpty == true
                                       ? m.nickname!
