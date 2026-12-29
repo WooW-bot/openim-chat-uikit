@@ -157,42 +157,81 @@ class MessageBubble extends StatelessWidget {
     final clockTime =
         showMessageTime ? MessageFormatter.formatClockTime(message.sendTime) : '';
     final hasClockTime = clockTime.isNotEmpty;
+    final forwardSource = MessageFormatter.parseForwardSource(message);
+    final forwardLabel = forwardSource == null
+        ? ''
+        : (forwardSource.nickname.isNotEmpty
+            ? '已转发自 ${forwardSource.nickname}'
+            : '已转发');
 
-    final bubbleColumn = (hasSenderName || hasClockTime)
+    final bubbleColumn = (hasSenderName || hasClockTime || forwardSource != null)
         ? Column(
             crossAxisAlignment:
                 isSelf ? CrossAxisAlignment.end : CrossAxisAlignment.start,
             mainAxisSize: MainAxisSize.min,
             children: [
-              Padding(
-                padding: EdgeInsets.only(
-                  left: isSelf ? 0 : 8,
-                  right: isSelf ? 8 : 0,
-                  bottom: 3,
+              if (hasSenderName || hasClockTime)
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: isSelf ? 0 : 8,
+                    right: isSelf ? 8 : 0,
+                    bottom: 3,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      if (hasSenderName)
+                        Text(
+                          senderName,
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 11,
+                          ),
+                        ),
+                      if (hasSenderName && hasClockTime)
+                        const SizedBox(width: 6),
+                      if (hasClockTime)
+                        Text(
+                          clockTime,
+                          style: TextStyle(
+                            color: theme.secondaryTextColor,
+                            fontSize: 10.5,
+                          ),
+                        ),
+                    ],
+                  ),
                 ),
-                child: Row(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    if (hasSenderName)
-                      Text(
-                        senderName,
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 11,
+              if (forwardSource != null)
+                Padding(
+                  padding: EdgeInsets.only(
+                    left: isSelf ? 0 : 8,
+                    right: isSelf ? 8 : 0,
+                    bottom: 2,
+                  ),
+                  child: Row(
+                    mainAxisSize: MainAxisSize.min,
+                    children: [
+                      Icon(
+                        Icons.shortcut_rounded,
+                        size: 12,
+                        color: theme.primaryColor,
+                      ),
+                      const SizedBox(width: 3),
+                      Flexible(
+                        child: Text(
+                          forwardLabel,
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
+                          style: TextStyle(
+                            color: theme.primaryColor,
+                            fontSize: 11,
+                            fontWeight: FontWeight.w500,
+                          ),
                         ),
                       ),
-                    if (hasSenderName && hasClockTime) const SizedBox(width: 6),
-                    if (hasClockTime)
-                      Text(
-                        clockTime,
-                        style: TextStyle(
-                          color: theme.secondaryTextColor,
-                          fontSize: 10.5,
-                        ),
-                      ),
-                  ],
+                    ],
+                  ),
                 ),
-              ),
               content,
             ],
           )

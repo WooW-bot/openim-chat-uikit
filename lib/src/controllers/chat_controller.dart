@@ -585,8 +585,11 @@ class ChatController extends ChangeNotifier {
 
     if (isSameConversation) {
       await _sendDraft(
-        () => OpenIM.iMManager.messageManager
-            .createForwardMessage(message: message),
+        () async {
+          final draft = await OpenIM.iMManager.messageManager
+              .createForwardMessage(message: message);
+          return _attachForwardSource(draft, message);
+        },
         offlinePushInfo: pushInfo,
       );
       return;
@@ -594,12 +597,48 @@ class ChatController extends ChangeNotifier {
 
     final draft = await OpenIM.iMManager.messageManager
         .createForwardMessage(message: message);
+    _attachForwardSource(draft, message);
     await OpenIM.iMManager.messageManager.sendMessage(
       message: draft,
       userID: recvUserID,
       groupID: recvGroupID,
       offlinePushInfo: pushInfo,
     );
+  }
+
+  /// Attaches mandatory Telegram-style `forwardFrom` provenance in `draft.ex`.
+  /// Preserves the original source if [original] is itself already forwarded.
+  Message _attachForwardSource(Message draft, Message original) {
+    final existingSource = MessageFormatter.parseForwardSource(original);
+    final origUserID = existingSource?.userID ?? (original.sendID?.trim() ?? '');
+    final origNickname = existingSource?.nickname ??
+        ((original.senderNickname?.trim().isNotEmpty == true)
+            ? original.senderNickname!.trim()
+            : origUserID);
+    final origGroupID = existingSource?.groupID ??
+        (original.groupID?.trim().isNotEmpty == true
+            ? original.groupID!.trim()
+            : null);
+    final origSendTime = existingSource?.sendTime ?? (original.sendTime ?? 0);
+
+    Map<String, dynamic> exMap = {};
+    final rawEx = draft.ex?.trim() ?? '';
+    if (rawEx.startsWith('{')) {
+      try {
+        final decoded = jsonDecode(rawEx);
+        if (decoded is Map) {
+          exMap = Map<String, dynamic>.from(decoded);
+        }
+      } catch (_) {}
+    }
+    exMap['forwardFrom'] = {
+      'userID': origUserID,
+      'nickname': origNickname,
+      if (origGroupID != null) 'groupID': origGroupID,
+      if (origSendTime > 0) 'sendTime': origSendTime,
+    };
+    draft.ex = jsonEncode(exMap);
+    return draft;
   }
 
   Future<void> sendAtText(

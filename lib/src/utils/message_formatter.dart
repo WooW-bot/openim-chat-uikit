@@ -351,6 +351,36 @@ class MessageFormatter {
     return null;
   }
 
+  /// Parses Telegram-style forwarding provenance stored in `msg.ex['forwardFrom']`.
+  static ({
+    String userID,
+    String nickname,
+    String? groupID,
+    int sendTime,
+  })? parseForwardSource(Message msg) {
+    final raw = msg.ex?.trim() ?? '';
+    if (raw.isEmpty || !raw.startsWith('{')) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      final ff = decoded['forwardFrom'];
+      if (ff is! Map) return null;
+      final userID = (ff['userID'] ?? '').toString().trim();
+      final nickname = (ff['nickname'] ?? '').toString().trim();
+      final groupID = ff['groupID']?.toString().trim();
+      final sendTime = (ff['sendTime'] as num?)?.toInt() ?? 0;
+      if (userID.isEmpty && nickname.isEmpty) return null;
+      return (
+        userID: userID,
+        nickname: nickname,
+        groupID: (groupID != null && groupID.isNotEmpty) ? groupID : null,
+        sendTime: sendTime,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Parses an OpenIM meeting invitation card custom message (`customType == 902`).
   static ({
     String meetingID,
