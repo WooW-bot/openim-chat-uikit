@@ -1,6 +1,7 @@
 import 'dart:async';
 
 import 'package:flutter/cupertino.dart';
+import 'package:flutter/foundation.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
@@ -44,6 +45,7 @@ class ChatPage extends StatefulWidget {
     this.onRecordStart,
     this.onRecordStop,
     this.onRecordCheckPermission,
+    this.playingVoiceMessageId,
     this.onEmojiTap,
     this.onMoreTap,
     this.onTapVideo,
@@ -92,6 +94,8 @@ class ChatPage extends StatefulWidget {
       onRecordStop;
   /// Optional async permission check before showing the recording overlay.
   final Future<bool> Function()? onRecordCheckPermission;
+  /// Optional listenable reporting the `clientMsgID` of the currently playing voice message.
+  final ValueListenable<String?>? playingVoiceMessageId;
   final VoidCallback? onEmojiTap;
   final VoidCallback? onMoreTap;
   final ValueChanged<Message>? onTapVideo;
@@ -741,11 +745,14 @@ class _ChatPageState extends State<ChatPage> {
                       (msg.contentType == MessageType.picture ||
                               msg.contentType == MessageType.video) &&
                           msg.status == MessageStatus.sending;
-                  Widget buildBubble(int? progress) => MessageBubble(
+                  final isVoiceMsg = msg.contentType == MessageType.voice;
+                  Widget buildBubble(int? progress, {bool isPlayingVoice = false}) =>
+                      MessageBubble(
                         message: msg,
                         isSelf: isSelf,
                         isHighlighted:
                             msgId != null && msgId == _highlightedMsgId,
+                        isPlayingVoice: isPlayingVoice,
                         uploadProgress: progress,
                         quoteRevoked: quoteRevoked,
                         onTapQuote: (quoteTargetId != null &&
@@ -800,7 +807,16 @@ class _ChatPageState extends State<ChatPage> {
                             widget.controller.uploadProgressOf(msg),
                           ),
                         )
-                      : buildBubble(null);
+                      : (isVoiceMsg && widget.playingVoiceMessageId != null
+                          ? ValueListenableBuilder<String?>(
+                              valueListenable: widget.playingVoiceMessageId!,
+                              builder: (_, playingId, __) => buildBubble(
+                                null,
+                                isPlayingVoice:
+                                    msgId != null && playingId == msgId,
+                              ),
+                            )
+                          : buildBubble(null));
 
                   final row = isSelectable
                       ? GestureDetector(

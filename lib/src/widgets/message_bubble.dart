@@ -1,4 +1,6 @@
+import 'dart:async';
 import 'dart:io';
+import 'dart:math' as math;
 
 import 'package:extended_image/extended_image.dart';
 import 'package:flutter/gestures.dart';
@@ -18,6 +20,7 @@ class MessageBubble extends StatelessWidget {
     required this.message,
     required this.isSelf,
     this.isHighlighted = false,
+    this.isPlayingVoice = false,
     this.uploadProgress,
     this.showSenderName = false,
     this.showReadStatus = false,
@@ -37,6 +40,7 @@ class MessageBubble extends StatelessWidget {
   final Message message;
   final bool isSelf;
   final bool isHighlighted;
+  final bool isPlayingVoice;
   final int? uploadProgress;
   final bool showSenderName;
   final bool showReadStatus;
@@ -819,10 +823,18 @@ class MessageBubble extends StatelessWidget {
             ? [
                 Text(label, style: TextStyle(color: textColor, fontSize: 14)),
                 const SizedBox(width: 6),
-                Icon(Icons.graphic_eq_rounded, color: textColor, size: 18),
+                _WeChatVoiceWave(
+                  color: textColor,
+                  isPlaying: isPlayingVoice,
+                  pointLeft: true,
+                ),
               ]
             : [
-                Icon(Icons.graphic_eq_rounded, color: textColor, size: 18),
+                _WeChatVoiceWave(
+                  color: textColor,
+                  isPlaying: isPlayingVoice,
+                  pointLeft: false,
+                ),
                 const SizedBox(width: 6),
                 Text(label, style: TextStyle(color: textColor, fontSize: 14)),
               ],
@@ -1377,4 +1389,146 @@ class _LinkableRichTextState extends State<_LinkableRichText> {
     }
     return Text.rich(TextSpan(style: widget.baseStyle, children: children));
   }
+}
+
+/// WeChat-style 3-arc voice wave icon that animates 1 -> 2 -> 3 arcs while playing.
+class _WeChatVoiceWave extends StatefulWidget {
+  const _WeChatVoiceWave({
+    required this.color,
+    required this.isPlaying,
+    required this.pointLeft,
+  });
+
+  final Color color;
+  final bool isPlaying;
+  final bool pointLeft;
+
+  @override
+  State<_WeChatVoiceWave> createState() => _WeChatVoiceWaveState();
+}
+
+class _WeChatVoiceWaveState extends State<_WeChatVoiceWave> {
+  Timer? _timer;
+  int _phase = 3;
+
+  @override
+  void initState() {
+    super.initState();
+    if (widget.isPlaying) _start();
+  }
+
+  @override
+  void didUpdateWidget(covariant _WeChatVoiceWave oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (widget.isPlaying && !oldWidget.isPlaying) {
+      _start();
+    } else if (!widget.isPlaying && oldWidget.isPlaying) {
+      _stop();
+    }
+  }
+
+  void _start() {
+    _timer?.cancel();
+    _phase = 1;
+    _timer = Timer.periodic(const Duration(milliseconds: 350), (_) {
+      if (!mounted) return;
+      setState(() => _phase = (_phase % 3) + 1);
+    });
+  }
+
+  void _stop() {
+    _timer?.cancel();
+    _timer = null;
+    if (_phase != 3 && mounted) {
+      setState(() => _phase = 3);
+    } else {
+      _phase = 3;
+    }
+  }
+
+  @override
+  void dispose() {
+    _timer?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return SizedBox(
+      width: 18,
+      height: 18,
+      child: CustomPaint(
+        painter: _WeChatVoiceWavePainter(
+          color: widget.color,
+          visibleArcs: widget.isPlaying ? _phase : 3,
+          pointLeft: widget.pointLeft,
+        ),
+      ),
+    );
+  }
+}
+
+class _WeChatVoiceWavePainter extends CustomPainter {
+  const _WeChatVoiceWavePainter({
+    required this.color,
+    required this.visibleArcs,
+    required this.pointLeft,
+  });
+
+  final Color color;
+  final int visibleArcs;
+  final bool pointLeft;
+
+  @override
+  void paint(Canvas canvas, Size size) {
+    final cx = pointLeft ? size.width - 2.0 : 2.0;
+    final cy = size.height / 2;
+    final center = Offset(cx, cy);
+    final sweep = math.pi * 0.56;
+    final startAngle =
+        pointLeft ? (math.pi - sweep / 2) : (-sweep / 2);
+
+    final fillPaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.fill;
+    final strokePaint = Paint()
+      ..color = color
+      ..style = PaintingStyle.stroke
+      ..strokeWidth = 1.6
+      ..strokeCap = StrokeCap.round;
+
+    if (visibleArcs >= 1) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 3.0),
+        startAngle,
+        sweep,
+        true,
+        fillPaint,
+      );
+    }
+    if (visibleArcs >= 2) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 7.0),
+        startAngle,
+        sweep,
+        false,
+        strokePaint,
+      );
+    }
+    if (visibleArcs >= 3) {
+      canvas.drawArc(
+        Rect.fromCircle(center: center, radius: 11.2),
+        startAngle,
+        sweep,
+        false,
+        strokePaint,
+      );
+    }
+  }
+
+  @override
+  bool shouldRepaint(covariant _WeChatVoiceWavePainter old) =>
+      old.color != color ||
+      old.visibleArcs != visibleArcs ||
+      old.pointLeft != pointLeft;
 }

@@ -240,13 +240,20 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   final AudioPlayer _ringPlayer = AudioPlayer();
   DateTime? _recordStartedAt;
   String? _recordingPath;
-  String? _playingMsgId;
+  final ValueNotifier<String?> _playingVoiceId = ValueNotifier<String?>(null);
+  StreamSubscription<PlayerState>? _playerStateSub;
+  int _voicePlayToken = 0;
   int _tabIndex = 0;
 
   @override
   void initState() {
     super.initState();
     WidgetsBinding.instance.addObserver(this);
+    _playerStateSub = _player.playerStateStream.listen((state) {
+      if (state.processingState == ProcessingState.completed) {
+        _playingVoiceId.value = null;
+      }
+    });
     _conversationCtrl = ConversationController(
       eventBridge: UIKitEventBridge.instance,
     );
@@ -387,6 +394,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     _callCtrl.dispose();
     _conversationCtrl.dispose();
     _contactsCtrl.dispose();
+    _playerStateSub?.cancel();
+    _playingVoiceId.dispose();
     _recorder.dispose();
     _player.dispose();
     _ringPlayer.dispose();
@@ -455,29 +464,61 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     return (path: path, duration: secs);
   }
 
+  Future<void> _stopVoicePlay() async {
+    _voicePlayToken++;
+    _playingVoiceId.value = null;
+    try {
+      await _player.stop();
+    } catch (_) {}
+  }
+
   Future<void> _toggleVoicePlay(Message msg) async {
     final id = msg.clientMsgID;
-    if (_playingMsgId == id && _player.playing) {
-      await _player.stop();
-      _playingMsgId = null;
+    if (id != null && _playingVoiceId.value == id) {
+      await _stopVoicePlay();
       return;
     }
     final local = msg.soundElem?.soundPath;
     final remote = msg.soundElem?.sourceUrl;
-    _playingMsgId = id;
+    final token = ++_voicePlayToken;
+    _playingVoiceId.value = id;
     try {
+      await _player.stop();
+      if (token != _voicePlayToken) return;
       if (local != null && local.isNotEmpty && await File(local).exists()) {
+        if (token != _voicePlayToken) return;
         await _player.setFilePath(local);
       } else if (remote != null && remote.isNotEmpty) {
         await _player.setUrl(remote);
       } else {
-        _playingMsgId = null;
+        if (token == _voicePlayToken) _playingVoiceId.value = null;
+        if (mounted) {
+          ScaffoldMessenger.maybeOf(context)
+            ?..hideCurrentSnackBar()
+            ..showSnackBar(
+              const SnackBar(
+                content: Text('语音文件不可用'),
+                duration: Duration(seconds: 2),
+              ),
+            );
+        }
         return;
       }
+      if (token != _voicePlayToken) return;
       await _player.play();
     } catch (e) {
-      _playingMsgId = null;
+      if (token == _voicePlayToken) _playingVoiceId.value = null;
       debugPrint('voice play failed: $e');
+      if (mounted) {
+        ScaffoldMessenger.maybeOf(context)
+          ?..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(
+              content: Text('语音播放失败'),
+              duration: Duration(seconds: 2),
+            ),
+          );
+      }
     }
   }
 
@@ -748,6 +789,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onRecordCheckPermission: _checkRecordPermission,
               onRecordStart: _startRecording,
               onRecordStop: _stopRecording,
+              playingVoiceMessageId: _playingVoiceId,
               onTapVoice: _toggleVoicePlay,
               onTapFile: (msg) => _openExternalUrl(msg.fileElem?.sourceUrl),
               onTapVideo: (msg) => VideoPlayerPage.open(
@@ -791,6 +833,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           ),
         )
         .then((_) {
+          unawaited(_stopVoicePlay());
           chatCtrl.dispose();
           _conversationCtrl.load();
         });
