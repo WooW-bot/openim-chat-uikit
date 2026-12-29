@@ -1489,15 +1489,20 @@ class _ChatPageState extends State<ChatPage> {
     final selected = allSelected
         .where((m) =>
             m.status == MessageStatus.succeeded &&
-            m.contentType != MessageType.revokeMessageNotification)
+            m.contentType != MessageType.revokeMessageNotification &&
+            m.contentType != MessageType.voice)
         .toList();
     if (selected.isEmpty) {
+      final onlyVoice = allSelected.isNotEmpty &&
+          allSelected.every((m) => m.contentType == MessageType.voice);
       ScaffoldMessenger.of(context)
         ..hideCurrentSnackBar()
         ..showSnackBar(
-          const SnackBar(
-            content: Text('请选择已发送成功的消息进行合并转发'),
-            duration: Duration(seconds: 2),
+          SnackBar(
+            content: Text(
+              onlyVoice ? '语音消息不支持转发' : '请选择已发送成功且支持转发的消息',
+            ),
+            duration: const Duration(seconds: 2),
           ),
         );
       return;
@@ -1544,6 +1549,17 @@ class _ChatPageState extends State<ChatPage> {
   }
 
   Future<void> _forwardSingleMessage(Message msg) async {
+    if (msg.contentType == MessageType.voice) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(
+            content: Text('语音消息不支持转发'),
+            duration: Duration(seconds: 2),
+          ),
+        );
+      return;
+    }
     String? imgUrl;
     String? localPath;
     if (msg.contentType == MessageType.picture) {
@@ -1843,7 +1859,9 @@ class _ChatPageState extends State<ChatPage> {
           label: '复制',
           onTap: () => Clipboard.setData(ClipboardData(text: copyText)),
         ),
-      if (!isRevoked && msg.status == MessageStatus.succeeded)
+      if (!isRevoked &&
+          msg.status == MessageStatus.succeeded &&
+          msg.contentType != MessageType.voice)
         MessageMenuAction(
           svgIcon: 'action_forward',
           label: '转发',
