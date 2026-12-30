@@ -65,7 +65,7 @@ Future<void> _resetToLoginPage({
 }) async {
   await SessionStore.clear();
   try {
-    await OpenIM.iMManager.logout();
+    await OpenIM.iMManager.logout().timeout(const Duration(seconds: 3));
   } catch (e) {
     debugPrint('[$reason] sdk logout failed: $e');
   }
@@ -97,7 +97,7 @@ class UIKitExampleApp extends StatelessWidget {
       valueListenable: _themeMode,
       builder: (_, mode, __) => MaterialApp(
         navigatorKey: _navigatorKey,
-        title: 'OpenIM Chat UIKit',
+        title: 'PayIM',
         themeMode: mode,
         theme: ThemeData(
           brightness: Brightness.light,
@@ -1259,6 +1259,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         if (groupID != null && groupID.isNotEmpty) 'groupID': groupID,
       }));
       final resp = await req.close().timeout(const Duration(seconds: 10));
+      if (resp.statusCode != 200) {
+        return const [];
+      }
       final text = await resp
           .transform(utf8.decoder)
           .join()
@@ -1274,6 +1277,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             .map((e) => Map<String, dynamic>.from(e))
             .toList();
       }
+      return const [];
+    } catch (e) {
+      debugPrint('_fetchLiveMeetings failed: $e');
       return const [];
     } finally {
       client.close();
@@ -1316,25 +1322,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     required String existingLabel,
     required String nextLabel,
   }) async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dlgCtx) => AlertDialog(
-        title: Text('当前群正在进行$existingLabel'),
-        content: Text('是否结束当前$existingLabel并开启新的$nextLabel？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dlgCtx, true),
-            child: const Text(
-              '结束并开启',
-              style: TextStyle(color: Color(0xFFFA5151)),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await showWeChatConfirmDialog(
+      context,
+      title: '当前群正在进行$existingLabel',
+      content: '是否结束当前$existingLabel并开启新的$nextLabel？',
+      confirmLabel: '结束并开启',
+      isDestructive: true,
     );
     return confirmed == true;
   }
@@ -2121,13 +2114,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 );
               },
               onTapAbout: () {
-                showAboutDialog(
-                  context: context,
-                  applicationName: 'OpenIM Chat UIKit',
-                  applicationVersion: '0.1.0',
-                  children: const [
-                    Text('基于 Flutter + OpenIM Rust SDK 的微信风格 UIKit 示例。'),
-                  ],
+                showWeChatConfirmDialog(
+                  context,
+                  title: 'PayIM',
+                  content: 'Version 0.1.0\nPayIM 即时通讯应用。',
+                  confirmLabel: '知道了',
+                  showCancel: false,
                 );
               },
               onLogout: _logout,

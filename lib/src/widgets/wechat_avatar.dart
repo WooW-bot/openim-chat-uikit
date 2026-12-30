@@ -1,3 +1,4 @@
+import 'package:extended_image/extended_image.dart';
 import 'package:flutter/material.dart';
 
 import '../theme/chat_theme.dart';
@@ -42,18 +43,18 @@ class WeChatAvatar extends StatelessWidget {
           children: [
             placeholder ?? _defaultPlaceholder(isDark),
             if (cleanUrl != null && cleanUrl.isNotEmpty)
-              Image.network(
+              ExtendedImage.network(
                 cleanUrl,
                 fit: BoxFit.cover,
-                frameBuilder: (context, child, frame, wasSynchronouslyLoaded) {
-                  if (wasSynchronouslyLoaded) return child;
-                  return AnimatedOpacity(
-                    opacity: frame == null ? 0 : 1,
-                    duration: const Duration(milliseconds: 180),
-                    child: child,
-                  );
+                cache: true,
+                gaplessPlayback: true,
+                loadStateChanged: (state) {
+                  if (state.extendedImageLoadState == LoadState.failed ||
+                      state.extendedImageLoadState == LoadState.loading) {
+                    return const SizedBox.shrink();
+                  }
+                  return null;
                 },
-                errorBuilder: (_, __, ___) => const SizedBox.shrink(),
               ),
           ],
         ),

@@ -123,7 +123,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
           builder: (_, __) => Row(
             mainAxisSize: MainAxisSize.min,
             children: [
-              if (widget.controller.isLoading) ...[
+              if (widget.controller.isLoading &&
+                  widget.controller.conversations.isEmpty) ...[
                 const CupertinoActivityIndicator(radius: 7),
                 const SizedBox(width: 6),
               ],

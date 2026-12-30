@@ -426,10 +426,9 @@ class _LoginPageState extends State<LoginPage>
                         const SizedBox(height: 28),
                         // 品牌 Logo 与欢迎语（参考 openim-flutter-demo）
                         Container(
-                          width: 68,
-                          height: 68,
+                          width: 72,
+                          height: 72,
                           decoration: BoxDecoration(
-                            color: theme.primaryColor,
                             borderRadius: BorderRadius.circular(18),
                             boxShadow: [
                               BoxShadow(
@@ -440,15 +439,19 @@ class _LoginPageState extends State<LoginPage>
                               ),
                             ],
                           ),
-                          child: const Icon(
-                            Icons.chat_bubble_rounded,
-                            color: Colors.white,
-                            size: 36,
+                          child: ClipRRect(
+                            borderRadius: BorderRadius.circular(18),
+                            child: Image.asset(
+                              'assets/images/payim_logo.png',
+                              width: 72,
+                              height: 72,
+                              fit: BoxFit.cover,
+                            ),
                           ),
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          '欢迎使用 OpenIM',
+                          '欢迎使用 PayIM',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w600,

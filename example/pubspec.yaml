@@ -41,3 +41,4 @@ flutter:
     - assets/audio/message_ring.wav
     - assets/audio/live_ring.wav
     - assets/icons/
+    - assets/images/

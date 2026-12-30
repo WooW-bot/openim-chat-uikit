@@ -9,6 +9,7 @@ import '../event_bridge.dart';
 import '../theme/chat_theme.dart';
 import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
+import '../widgets/wechat_dialog.dart';
 import 'chat_history_search_page.dart';
 import 'group_members_page.dart';
 import 'group_requests_page.dart';
@@ -594,25 +595,12 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
   }
 
   Future<void> _confirmClear() async {
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('清空聊天记录'),
-        content: const Text('确定清空当前会话的全部聊天记录吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              '清空',
-              style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await showWeChatConfirmDialog(
+      context,
+      title: '清空聊天记录',
+      content: '确定清空当前会话的全部聊天记录吗？',
+      confirmLabel: '清空',
+      isDestructive: true,
     );
     if (confirmed != true) return;
 
@@ -635,25 +623,12 @@ class _ChatSettingsPageState extends State<ChatSettingsPage> {
     final isOwner = _members.any((m) => m.userID == selfId && m.roleLevel == 100);
     final actionLabel = isOwner ? '解散群聊' : '退出群聊';
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: Text(actionLabel),
-        content: Text('确定要$actionLabel吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              actionLabel,
-              style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await showWeChatConfirmDialog(
+      context,
+      title: actionLabel,
+      content: '确定要$actionLabel吗？',
+      confirmLabel: actionLabel,
+      isDestructive: true,
     );
     if (confirmed != true) return;
 

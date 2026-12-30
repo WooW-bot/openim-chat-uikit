@@ -76,25 +76,16 @@ class MePage extends StatelessWidget {
     final cb = onLogout;
     if (cb == null) return;
 
-    final confirmed = await showDialog<bool>(
+    final confirmed = await showWeChatActionSheet<bool>(
       context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('退出登录'),
-        content: const Text('确定要退出当前账号吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              '退出',
-              style: TextStyle(color: ChatThemeData.of(context).dangerColor),
-            ),
-          ),
-        ],
-      ),
+      title: '退出后不会删除任何历史数据，下次登录依然可以使用本账号。',
+      items: const [
+        WeChatActionSheetItem<bool>(
+          label: '退出登录',
+          value: true,
+          isDestructive: true,
+        ),
+      ],
     );
     if (confirmed == true) {
       await cb();

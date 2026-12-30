@@ -4,6 +4,7 @@ import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../theme/chat_theme.dart';
 import '../widgets/wechat_avatar.dart';
+import '../widgets/wechat_dialog.dart';
 
 /// WeChat-style blacklist management page (`通讯录黑名单`).
 class BlacklistPage extends StatefulWidget {
@@ -48,25 +49,11 @@ class _BlacklistPageState extends State<BlacklistPage> {
     if (uid == null || uid.isEmpty) return;
     final name = info.nickname?.trim().isNotEmpty == true ? info.nickname! : uid;
 
-    final confirmed = await showDialog<bool>(
-      context: context,
-      builder: (dialogContext) => AlertDialog(
-        title: const Text('移出黑名单'),
-        content: Text('确定将「$name」移出黑名单吗？'),
-        actions: [
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, false),
-            child: const Text('取消'),
-          ),
-          TextButton(
-            onPressed: () => Navigator.pop(dialogContext, true),
-            child: Text(
-              '移出',
-              style: TextStyle(color: ChatThemeData.of(context).primaryColor),
-            ),
-          ),
-        ],
-      ),
+    final confirmed = await showWeChatConfirmDialog(
+      context,
+      title: '移出黑名单',
+      content: '确定将「$name」移出黑名单吗？',
+      confirmLabel: '移出',
     );
     if (confirmed != true) return;
 
