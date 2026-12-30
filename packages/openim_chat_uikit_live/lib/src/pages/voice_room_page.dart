@@ -25,11 +25,15 @@ class VoiceRoomPage extends StatefulWidget {
 }
 
 class _VoiceRoomPageState extends State<VoiceRoomPage> {
+  final TextEditingController _chatCtrl = TextEditingController();
+  final FocusNode _chatFocus = FocusNode();
+  bool _hasDraft = false;
   bool _popped = false;
 
   @override
   void initState() {
     super.initState();
+    _chatCtrl.addListener(_onChatDraftChanged);
     widget.controller.addListener(_onControllerChanged);
     widget.controller.join().then((_) {
       if (mounted && !_popped && !widget.controller.isConnected) {
@@ -37,6 +41,20 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
         Navigator.of(context).pop(false);
       }
     });
+  }
+
+  void _onChatDraftChanged() {
+    final next = _chatCtrl.text.trim().isNotEmpty;
+    if (next != _hasDraft) {
+      setState(() => _hasDraft = next);
+    }
+  }
+
+  void _sendChat() {
+    final text = _chatCtrl.text;
+    if (text.trim().isEmpty) return;
+    widget.controller.sendChatMessage(text);
+    _chatCtrl.clear();
   }
 
   void _onControllerChanged() {
@@ -48,6 +66,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
 
   @override
   void dispose() {
+    _chatCtrl.removeListener(_onChatDraftChanged);
+    _chatCtrl.dispose();
+    _chatFocus.dispose();
     widget.controller.removeListener(_onControllerChanged);
     super.dispose();
   }
@@ -120,87 +141,6 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
         await c.rejectRaiseHand(p.identity);
       }
     }
-  }
-
-  Future<void> _showChatInputSheet(VoiceRoomController c) async {
-    final textCtrl = TextEditingController();
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: const Color(0xFF1E222A),
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (sheetCtx) => Padding(
-        padding: EdgeInsets.only(
-          left: 12,
-          right: 12,
-          top: 10,
-          bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom + 12,
-        ),
-        child: SafeArea(
-          top: false,
-          child: Row(
-            children: [
-              Expanded(
-                child: TextField(
-                  controller: textCtrl,
-                  autofocus: true,
-                  textInputAction: TextInputAction.send,
-                  maxLength: 200,
-                  style: const TextStyle(color: Colors.white, fontSize: 14),
-                  decoration: InputDecoration(
-                    counterText: '',
-                    hintText: '说点什么…',
-                    hintStyle: const TextStyle(color: Colors.white38),
-                    filled: true,
-                    fillColor: Colors.white10,
-                    isDense: true,
-                    contentPadding: const EdgeInsets.symmetric(
-                      horizontal: 14,
-                      vertical: 10,
-                    ),
-                    border: OutlineInputBorder(
-                      borderRadius: BorderRadius.circular(20),
-                      borderSide: BorderSide.none,
-                    ),
-                  ),
-                  onSubmitted: (val) {
-                    if (val.trim().isNotEmpty) {
-                      c.sendChatMessage(val);
-                    }
-                    Navigator.of(sheetCtx).pop();
-                  },
-                ),
-              ),
-              const SizedBox(width: 8),
-              TextButton(
-                onPressed: () {
-                  final text = textCtrl.text;
-                  if (text.trim().isNotEmpty) {
-                    c.sendChatMessage(text);
-                  }
-                  Navigator.of(sheetCtx).pop();
-                },
-                style: TextButton.styleFrom(
-                  backgroundColor: const Color(0xFF07C160),
-                  foregroundColor: Colors.white,
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 14,
-                    vertical: 9,
-                  ),
-                  shape: RoundedRectangleBorder(
-                    borderRadius: BorderRadius.circular(18),
-                  ),
-                ),
-                child: const Text('发送', style: TextStyle(fontSize: 13)),
-              ),
-            ],
-          ),
-        ),
-      ),
-    );
-    textCtrl.dispose();
   }
 
   void _showHandsSheet(VoiceRoomController c) {
@@ -406,8 +346,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                       ),
                     ),
                     Expanded(
+                      flex: 3,
                       child: SingleChildScrollView(
-                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 20),
+                        padding: const EdgeInsets.fromLTRB(16, 12, 16, 12),
                         child: Column(
                           crossAxisAlignment: CrossAxisAlignment.start,
                           children: [
@@ -492,99 +433,101 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                         ),
                       ),
                     ),
-                    Container(
-                      height: 156,
-                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
-                      padding: const EdgeInsets.symmetric(
-                        horizontal: 12,
-                        vertical: 8,
-                      ),
-                      decoration: BoxDecoration(
-                        color: Colors.white.withValues(alpha: 0.05),
-                        borderRadius: BorderRadius.circular(12),
-                      ),
-                      child: c.chatMessages.isEmpty
-                          ? const Center(
-                              child: Text(
-                                '公屏暂无消息，点击底部「说点什么」发言',
-                                style: TextStyle(
-                                  color: Colors.white38,
-                                  fontSize: 12.5,
-                                ),
-                              ),
-                            )
-                          : ListView.builder(
-                              reverse: true,
-                              itemCount: c.chatMessages.length,
-                              itemBuilder: (_, i) {
-                                final msg = c.chatMessages[
-                                    c.chatMessages.length - 1 - i];
-                                return Padding(
-                                  padding: const EdgeInsets.symmetric(
-                                    vertical: 3,
+                    Expanded(
+                      flex: 2,
+                      child: Container(
+                        margin: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                        padding: const EdgeInsets.symmetric(
+                          horizontal: 12,
+                          vertical: 8,
+                        ),
+                        decoration: BoxDecoration(
+                          color: Colors.white.withValues(alpha: 0.05),
+                          borderRadius: BorderRadius.circular(12),
+                        ),
+                        child: c.chatMessages.isEmpty
+                            ? const Center(
+                                child: Text(
+                                  '公屏暂无消息，在下方输入即可发言',
+                                  style: TextStyle(
+                                    color: Colors.white38,
+                                    fontSize: 12.5,
                                   ),
-                                  child: RichText(
-                                    text: TextSpan(
-                                      style: const TextStyle(
-                                        fontSize: 13,
-                                        height: 1.35,
-                                      ),
-                                      children: [
-                                        if (msg.isHost)
-                                          WidgetSpan(
-                                            alignment:
-                                                PlaceholderAlignment.middle,
-                                            child: Container(
-                                              margin: const EdgeInsets.only(
-                                                right: 5,
-                                              ),
-                                              padding:
-                                                  const EdgeInsets.symmetric(
-                                                horizontal: 4,
-                                                vertical: 1,
-                                              ),
-                                              decoration: BoxDecoration(
-                                                color: const Color(0xFFF5B041)
-                                                    .withValues(alpha: 0.2),
-                                                borderRadius:
-                                                    BorderRadius.circular(3),
-                                              ),
-                                              child: const Text(
-                                                '房主',
-                                                style: TextStyle(
-                                                  color: Color(0xFFF5B041),
-                                                  fontSize: 10,
-                                                  fontWeight: FontWeight.w500,
+                                ),
+                              )
+                            : ListView.builder(
+                                reverse: true,
+                                itemCount: c.chatMessages.length,
+                                itemBuilder: (_, i) {
+                                  final msg = c.chatMessages[
+                                      c.chatMessages.length - 1 - i];
+                                  return Padding(
+                                    padding: const EdgeInsets.symmetric(
+                                      vertical: 3,
+                                    ),
+                                    child: RichText(
+                                      text: TextSpan(
+                                        style: const TextStyle(
+                                          fontSize: 13.5,
+                                          height: 1.38,
+                                        ),
+                                        children: [
+                                          if (msg.isHost)
+                                            WidgetSpan(
+                                              alignment:
+                                                  PlaceholderAlignment.middle,
+                                              child: Container(
+                                                margin: const EdgeInsets.only(
+                                                  right: 5,
+                                                ),
+                                                padding:
+                                                    const EdgeInsets.symmetric(
+                                                  horizontal: 4,
+                                                  vertical: 1,
+                                                ),
+                                                decoration: BoxDecoration(
+                                                  color: const Color(0xFFF5B041)
+                                                      .withValues(alpha: 0.2),
+                                                  borderRadius:
+                                                      BorderRadius.circular(3),
+                                                ),
+                                                child: const Text(
+                                                  '房主',
+                                                  style: TextStyle(
+                                                    color: Color(0xFFF5B041),
+                                                    fontSize: 10,
+                                                    fontWeight: FontWeight.w500,
+                                                  ),
                                                 ),
                                               ),
                                             ),
+                                          TextSpan(
+                                            text: '${msg.senderName}：',
+                                            style: TextStyle(
+                                              color: msg.isSelf
+                                                  ? const Color(0xFF07C160)
+                                                  : (msg.isHost
+                                                      ? const Color(0xFFF5B041)
+                                                      : Colors.lightBlueAccent),
+                                              fontWeight: FontWeight.w500,
+                                            ),
                                           ),
-                                        TextSpan(
-                                          text: '${msg.senderName}：',
-                                          style: TextStyle(
-                                            color: msg.isSelf
-                                                ? const Color(0xFF07C160)
-                                                : (msg.isHost
-                                                    ? const Color(0xFFF5B041)
-                                                    : Colors.lightBlueAccent),
-                                            fontWeight: FontWeight.w500,
+                                          TextSpan(
+                                            text: msg.text,
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                            ),
                                           ),
-                                        ),
-                                        TextSpan(
-                                          text: msg.text,
-                                          style: const TextStyle(
-                                            color: Colors.white,
-                                          ),
-                                        ),
-                                      ],
+                                        ],
+                                      ),
                                     ),
-                                  ),
-                                );
-                              },
-                            ),
+                                  );
+                                },
+                              ),
+                      ),
                     ),
                     Container(
-                      padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
+                      padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
                       decoration: const BoxDecoration(
                         color: Color(0xFF1A1D23),
                         border: Border(
@@ -592,53 +535,106 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                         ),
                       ),
                       child: Row(
-                        mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
-                          _VoiceActionButton(
-                            icon: Icons.chat_bubble_outline_rounded,
-                            label: '说点什么',
-                            active: true,
-                            onTap: () => _showChatInputSheet(c),
-                          ),
-                          if (c.isSpeaker)
-                            _VoiceActionButton(
-                              icon: c.micEnabled
-                                  ? Icons.mic_rounded
-                                  : Icons.mic_off_rounded,
-                              label: c.micEnabled ? '静音' : '取消静音',
-                              active: c.micEnabled,
-                              onTap: c.toggleMic,
-                            )
-                          else
-                            _VoiceActionButton(
-                              icon: Icons.pan_tool_rounded,
-                              label: c.handRaised ? '取消举手' : '举手上麦',
-                              active: !c.handRaised,
-                              onTap: c.toggleRaiseHand,
+                          Expanded(
+                            child: TextField(
+                              controller: _chatCtrl,
+                              focusNode: _chatFocus,
+                              textInputAction: TextInputAction.send,
+                              maxLength: 200,
+                              style: const TextStyle(
+                                color: Colors.white,
+                                fontSize: 14,
+                              ),
+                              decoration: InputDecoration(
+                                counterText: '',
+                                hintText: '说点什么…',
+                                hintStyle: const TextStyle(
+                                  color: Colors.white38,
+                                  fontSize: 13.5,
+                                ),
+                                filled: true,
+                                fillColor: Colors.white10,
+                                isDense: true,
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                  vertical: 9,
+                                ),
+                                border: OutlineInputBorder(
+                                  borderRadius: BorderRadius.circular(20),
+                                  borderSide: BorderSide.none,
+                                ),
+                              ),
+                              onSubmitted: (_) {
+                                _sendChat();
+                                _chatFocus.requestFocus();
+                              },
                             ),
-                          _VoiceActionButton(
-                            icon: c.speakerEnabled
-                                ? Icons.volume_up_rounded
-                                : Icons.hearing_rounded,
-                            label: c.speakerEnabled ? '免提' : '听筒',
-                            active: c.speakerEnabled,
-                            onTap: c.toggleSpeaker,
                           ),
-                          if (c.isHost)
-                            _VoiceActionButton(
-                              icon: Icons.pan_tool_outlined,
-                              label: '举手($handsCount)',
-                              active: handsCount == 0,
-                              badgeCount: handsCount,
-                              onTap: () => _showHandsSheet(c),
+                          const SizedBox(width: 8),
+                          if (_hasDraft)
+                            GestureDetector(
+                              onTap: _sendChat,
+                              child: Container(
+                                height: 36,
+                                padding: const EdgeInsets.symmetric(
+                                  horizontal: 14,
+                                ),
+                                alignment: Alignment.center,
+                                decoration: BoxDecoration(
+                                  color: const Color(0xFF07C160),
+                                  borderRadius: BorderRadius.circular(18),
+                                ),
+                                child: const Text(
+                                  '发送',
+                                  style: TextStyle(
+                                    color: Colors.white,
+                                    fontSize: 13,
+                                    fontWeight: FontWeight.w500,
+                                  ),
+                                ),
+                              ),
                             )
-                          else if (c.isSpeaker)
-                            _VoiceActionButton(
-                              icon: Icons.arrow_downward_rounded,
-                              label: '下麦',
-                              active: true,
-                              onTap: c.stepDown,
+                          else ...[
+                            if (c.isSpeaker)
+                              _CompactVoiceIconButton(
+                                icon: c.micEnabled
+                                    ? Icons.mic_rounded
+                                    : Icons.mic_off_rounded,
+                                active: c.micEnabled,
+                                onTap: c.toggleMic,
+                              )
+                            else
+                              _CompactVoiceIconButton(
+                                icon: Icons.pan_tool_rounded,
+                                active: !c.handRaised,
+                                onTap: c.toggleRaiseHand,
+                              ),
+                            const SizedBox(width: 8),
+                            _CompactVoiceIconButton(
+                              icon: c.speakerEnabled
+                                  ? Icons.volume_up_rounded
+                                  : Icons.hearing_rounded,
+                              active: c.speakerEnabled,
+                              onTap: c.toggleSpeaker,
                             ),
+                            if (c.isHost) ...[
+                              const SizedBox(width: 8),
+                              _CompactVoiceIconButton(
+                                icon: Icons.pan_tool_outlined,
+                                active: handsCount == 0,
+                                badgeCount: handsCount,
+                                onTap: () => _showHandsSheet(c),
+                              ),
+                            ] else if (c.isSpeaker) ...[
+                              const SizedBox(width: 8),
+                              _CompactVoiceIconButton(
+                                icon: Icons.arrow_downward_rounded,
+                                active: true,
+                                onTap: c.stepDown,
+                              ),
+                            ],
+                          ],
                         ],
                       ),
                     ),
@@ -767,77 +763,64 @@ class _SeatTile extends StatelessWidget {
   }
 }
 
-class _VoiceActionButton extends StatelessWidget {
-  const _VoiceActionButton({
+class _CompactVoiceIconButton extends StatelessWidget {
+  const _CompactVoiceIconButton({
     required this.icon,
-    required this.label,
     required this.active,
     required this.onTap,
     this.badgeCount = 0,
   });
 
   final IconData icon;
-  final String label;
   final bool active;
   final VoidCallback onTap;
   final int badgeCount;
 
   @override
   Widget build(BuildContext context) {
-    return Column(
-      mainAxisSize: MainAxisSize.min,
+    return Stack(
+      clipBehavior: Clip.none,
       children: [
-        Stack(
-          clipBehavior: Clip.none,
-          children: [
-            InkResponse(
-              onTap: onTap,
-              radius: 28,
-              child: Container(
-                width: 48,
-                height: 48,
-                decoration: BoxDecoration(
-                  color: active ? Colors.white24 : Colors.white,
-                  shape: BoxShape.circle,
-                ),
-                child: Icon(
-                  icon,
-                  color: active ? Colors.white : Colors.black87,
-                  size: 22,
+        InkResponse(
+          onTap: onTap,
+          radius: 22,
+          child: Container(
+            width: 38,
+            height: 38,
+            decoration: BoxDecoration(
+              color: active ? Colors.white12 : Colors.white,
+              shape: BoxShape.circle,
+            ),
+            child: Icon(
+              icon,
+              color: active ? Colors.white : Colors.black87,
+              size: 19,
+            ),
+          ),
+        ),
+        if (badgeCount > 0)
+          Positioned(
+            right: -3,
+            top: -3,
+            child: Container(
+              padding: const EdgeInsets.symmetric(
+                horizontal: 4.5,
+                vertical: 1,
+              ),
+              decoration: const BoxDecoration(
+                color: Color(0xFFFA5151),
+                borderRadius: BorderRadius.all(Radius.circular(10)),
+              ),
+              child: Text(
+                badgeCount > 99 ? '99+' : '$badgeCount',
+                style: const TextStyle(
+                  color: Colors.white,
+                  fontSize: 9.5,
+                  fontWeight: FontWeight.w600,
                 ),
               ),
             ),
-            if (badgeCount > 0)
-              Positioned(
-                right: -2,
-                top: -2,
-                child: Container(
-                  padding: const EdgeInsets.symmetric(
-                    horizontal: 5,
-                    vertical: 1.5,
-                  ),
-                  decoration: const BoxDecoration(
-                    color: Color(0xFFFA5151),
-                    borderRadius: BorderRadius.all(Radius.circular(10)),
-                  ),
-                  child: Text(
-                    badgeCount > 99 ? '99+' : '$badgeCount',
-                    style: const TextStyle(
-                      color: Colors.white,
-                      fontSize: 10,
-                      fontWeight: FontWeight.w600,
-                    ),
-                  ),
-                ),
-              ),
-          ],
-        ),
-        const SizedBox(height: 6),
-        Text(
-          label,
-          maxLines: 1,
-          style: const TextStyle(color: Colors.white70, fontSize: 11),
-        ),
+          ),
       ],
     );
   }
