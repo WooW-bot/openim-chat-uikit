@@ -122,6 +122,87 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
     }
   }
 
+  Future<void> _showChatInputSheet(VoiceRoomController c) async {
+    final textCtrl = TextEditingController();
+    await showModalBottomSheet<void>(
+      context: context,
+      isScrollControlled: true,
+      backgroundColor: const Color(0xFF1E222A),
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (sheetCtx) => Padding(
+        padding: EdgeInsets.only(
+          left: 12,
+          right: 12,
+          top: 10,
+          bottom: MediaQuery.viewInsetsOf(sheetCtx).bottom + 12,
+        ),
+        child: SafeArea(
+          top: false,
+          child: Row(
+            children: [
+              Expanded(
+                child: TextField(
+                  controller: textCtrl,
+                  autofocus: true,
+                  textInputAction: TextInputAction.send,
+                  maxLength: 200,
+                  style: const TextStyle(color: Colors.white, fontSize: 14),
+                  decoration: InputDecoration(
+                    counterText: '',
+                    hintText: '说点什么…',
+                    hintStyle: const TextStyle(color: Colors.white38),
+                    filled: true,
+                    fillColor: Colors.white10,
+                    isDense: true,
+                    contentPadding: const EdgeInsets.symmetric(
+                      horizontal: 14,
+                      vertical: 10,
+                    ),
+                    border: OutlineInputBorder(
+                      borderRadius: BorderRadius.circular(20),
+                      borderSide: BorderSide.none,
+                    ),
+                  ),
+                  onSubmitted: (val) {
+                    if (val.trim().isNotEmpty) {
+                      c.sendChatMessage(val);
+                    }
+                    Navigator.of(sheetCtx).pop();
+                  },
+                ),
+              ),
+              const SizedBox(width: 8),
+              TextButton(
+                onPressed: () {
+                  final text = textCtrl.text;
+                  if (text.trim().isNotEmpty) {
+                    c.sendChatMessage(text);
+                  }
+                  Navigator.of(sheetCtx).pop();
+                },
+                style: TextButton.styleFrom(
+                  backgroundColor: const Color(0xFF07C160),
+                  foregroundColor: Colors.white,
+                  padding: const EdgeInsets.symmetric(
+                    horizontal: 14,
+                    vertical: 9,
+                  ),
+                  shape: RoundedRectangleBorder(
+                    borderRadius: BorderRadius.circular(18),
+                  ),
+                ),
+                child: const Text('发送', style: TextStyle(fontSize: 13)),
+              ),
+            ],
+          ),
+        ),
+      ),
+    );
+    textCtrl.dispose();
+  }
+
   void _showHandsSheet(VoiceRoomController c) {
     showModalBottomSheet<void>(
       context: context,
@@ -412,6 +493,97 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                       ),
                     ),
                     Container(
+                      height: 156,
+                      margin: const EdgeInsets.fromLTRB(16, 0, 16, 10),
+                      padding: const EdgeInsets.symmetric(
+                        horizontal: 12,
+                        vertical: 8,
+                      ),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.05),
+                        borderRadius: BorderRadius.circular(12),
+                      ),
+                      child: c.chatMessages.isEmpty
+                          ? const Center(
+                              child: Text(
+                                '公屏暂无消息，点击底部「说点什么」发言',
+                                style: TextStyle(
+                                  color: Colors.white38,
+                                  fontSize: 12.5,
+                                ),
+                              ),
+                            )
+                          : ListView.builder(
+                              reverse: true,
+                              itemCount: c.chatMessages.length,
+                              itemBuilder: (_, i) {
+                                final msg = c.chatMessages[
+                                    c.chatMessages.length - 1 - i];
+                                return Padding(
+                                  padding: const EdgeInsets.symmetric(
+                                    vertical: 3,
+                                  ),
+                                  child: RichText(
+                                    text: TextSpan(
+                                      style: const TextStyle(
+                                        fontSize: 13,
+                                        height: 1.35,
+                                      ),
+                                      children: [
+                                        if (msg.isHost)
+                                          WidgetSpan(
+                                            alignment:
+                                                PlaceholderAlignment.middle,
+                                            child: Container(
+                                              margin: const EdgeInsets.only(
+                                                right: 5,
+                                              ),
+                                              padding:
+                                                  const EdgeInsets.symmetric(
+                                                horizontal: 4,
+                                                vertical: 1,
+                                              ),
+                                              decoration: BoxDecoration(
+                                                color: const Color(0xFFF5B041)
+                                                    .withValues(alpha: 0.2),
+                                                borderRadius:
+                                                    BorderRadius.circular(3),
+                                              ),
+                                              child: const Text(
+                                                '房主',
+                                                style: TextStyle(
+                                                  color: Color(0xFFF5B041),
+                                                  fontSize: 10,
+                                                  fontWeight: FontWeight.w500,
+                                                ),
+                                              ),
+                                            ),
+                                          ),
+                                        TextSpan(
+                                          text: '${msg.senderName}：',
+                                          style: TextStyle(
+                                            color: msg.isSelf
+                                                ? const Color(0xFF07C160)
+                                                : (msg.isHost
+                                                    ? const Color(0xFFF5B041)
+                                                    : Colors.lightBlueAccent),
+                                            fontWeight: FontWeight.w500,
+                                          ),
+                                        ),
+                                        TextSpan(
+                                          text: msg.text,
+                                          style: const TextStyle(
+                                            color: Colors.white,
+                                          ),
+                                        ),
+                                      ],
+                                    ),
+                                  ),
+                                );
+                              },
+                            ),
+                    ),
+                    Container(
                       padding: const EdgeInsets.fromLTRB(16, 12, 16, 18),
                       decoration: const BoxDecoration(
                         color: Color(0xFF1A1D23),
@@ -422,6 +594,12 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                       child: Row(
                         mainAxisAlignment: MainAxisAlignment.spaceEvenly,
                         children: [
+                          _VoiceActionButton(
+                            icon: Icons.chat_bubble_outline_rounded,
+                            label: '说点什么',
+                            active: true,
+                            onTap: () => _showChatInputSheet(c),
+                          ),
                           if (c.isSpeaker)
                             _VoiceActionButton(
                               icon: c.micEnabled

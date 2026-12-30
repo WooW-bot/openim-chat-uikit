@@ -64,3 +64,22 @@ class VoiceRoomParticipant {
 
   bool get onStage => role == VoiceRoomRole.host || role == VoiceRoomRole.speaker;
 }
+
+/// Real-time in-room text chat message sent over LiveKit DataChannel.
+class VoiceRoomChatMessage {
+  const VoiceRoomChatMessage({
+    required this.senderID,
+    required this.senderName,
+    required this.text,
+    required this.timestamp,
+    this.isHost = false,
+    this.isSelf = false,
+  });
+
+  final String senderID;
+  final String senderName;
+  final String text;
+  final int timestamp; // epoch millis
+  final bool isHost;
+  final bool isSelf;
+}

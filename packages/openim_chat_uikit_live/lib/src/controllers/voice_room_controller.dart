@@ -49,10 +49,12 @@ class VoiceRoomController extends ChangeNotifier {
   bool _handRaised = false;
   int _durationSeconds = 0;
 
+  static const int _maxChatMessages = 200;
   final Set<String> _speakerIds = {};
   final Set<String> _handRaisedIds = {};
   Set<String> _activeSpeakerIds = const {};
   List<VoiceRoomParticipant> _participants = const [];
+  final List<VoiceRoomChatMessage> _chatMessages = [];
 
   bool get isConnecting => _connecting;
   bool get isConnected => _connected;
@@ -64,6 +66,8 @@ class VoiceRoomController extends ChangeNotifier {
   bool get handRaised => _handRaised;
   int get durationSeconds => _durationSeconds;
   List<VoiceRoomParticipant> get participants => _participants;
+  List<VoiceRoomChatMessage> get chatMessages =>
+      List.unmodifiable(_chatMessages);
 
   List<VoiceRoomParticipant> get onStageParticipants =>
       _participants.where((p) => p.onStage).toList();
@@ -278,6 +282,44 @@ class VoiceRoomController extends ChangeNotifier {
         onNotice?.call('已下麦');
       });
 
+  /// Sends an in-room text chat message to all participants over DataChannel.
+  Future<void> sendChatMessage(String text) async {
+    final trimmed = text.trim();
+    if (_disposed || !_connected || trimmed.isEmpty) return;
+    final local = _room?.localParticipant;
+    final selfName = OpenIM.iMManager.userInfo.nickname?.trim();
+    final name = (selfName != null && selfName.isNotEmpty)
+        ? selfName
+        : (local != null && local.name.isNotEmpty ? local.name : _selfUserID);
+    final ts = DateTime.now().millisecondsSinceEpoch;
+
+    _appendChatMessage(
+      VoiceRoomChatMessage(
+        senderID: _selfUserID,
+        senderName: name,
+        text: trimmed,
+        timestamp: ts,
+        isHost: isHost,
+        isSelf: true,
+      ),
+    );
+    await _publishJson({
+      'type': 'chat',
+      'userID': _selfUserID,
+      'name': name,
+      'text': trimmed,
+      'ts': ts,
+    });
+  }
+
+  void _appendChatMessage(VoiceRoomChatMessage msg) {
+    _chatMessages.add(msg);
+    if (_chatMessages.length > _maxChatMessages) {
+      _chatMessages.removeRange(0, _chatMessages.length - _maxChatMessages);
+    }
+    _safeNotify();
+  }
+
   /// Host promotes [userID] onto the stage.
   Future<void> promoteToSpeaker(String userID) => _seatGuard.run(() async {
         if (_disposed || !_connected || !isHost || userID.isEmpty) return;
@@ -360,6 +402,26 @@ class VoiceRoomController extends ChangeNotifier {
             _syncParticipants();
             onNotice?.call('房主暂未同意上麦');
           }
+          break;
+        case 'chat':
+          final text = (map['text'] ?? '').toString().trim();
+          if (text.isEmpty || userID.isEmpty) return;
+          final rawName = (map['name'] ?? '').toString().trim();
+          final fallbackName = event.participant?.name.isNotEmpty == true
+              ? event.participant!.name
+              : userID;
+          final ts = (map['ts'] as num?)?.toInt() ??
+              DateTime.now().millisecondsSinceEpoch;
+          _appendChatMessage(
+            VoiceRoomChatMessage(
+              senderID: userID,
+              senderName: rawName.isNotEmpty ? rawName : fallbackName,
+              text: text,
+              timestamp: ts,
+              isHost: userID == roomInfo.creatorUserID,
+              isSelf: userID == _selfUserID,
+            ),
+          );
           break;
         case 'sync_state':
           if (isHost) return;
