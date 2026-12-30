@@ -66,6 +66,14 @@ class _CallPageState extends State<CallPage> {
             builder: (context, _) {
               final c = widget.controller;
               final isVideo = c.callType == CallType.video;
+              final showRemoteVideo =
+                  isVideo && c.remoteVideoTrack != null && !c.remoteVideoMuted;
+              final showLocalFullScreen = isVideo &&
+                  !showRemoteVideo &&
+                  c.localVideoTrack != null &&
+                  c.cameraEnabled &&
+                  c.state != CallState.connected;
+              final hasVideoBackdrop = showRemoteVideo || showLocalFullScreen;
               final statusText = switch (c.state) {
                 CallState.calling => '正在等待对方接受邀请...',
                 CallState.incoming =>
@@ -78,14 +86,12 @@ class _CallPageState extends State<CallPage> {
               return Stack(
                 fit: StackFit.expand,
                 children: [
-                  if (isVideo && c.remoteVideoTrack != null)
+                  if (showRemoteVideo)
                     VideoTrackRenderer(
                       c.remoteVideoTrack!,
                       fit: VideoViewFit.cover,
                     )
-                  else if (isVideo &&
-                      c.localVideoTrack != null &&
-                      c.state != CallState.connected)
+                  else if (showLocalFullScreen)
                     VideoTrackRenderer(
                       c.localVideoTrack!,
                       fit: VideoViewFit.cover,
@@ -100,6 +106,42 @@ class _CallPageState extends State<CallPage> {
                         ),
                       ),
                     ),
+                  if (hasVideoBackdrop) ...[
+                    Positioned(
+                      top: 0,
+                      left: 0,
+                      right: 0,
+                      height: MediaQuery.paddingOf(context).top + 96,
+                      child: const IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Color(0x73000000), Colors.transparent],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                    const Positioned(
+                      bottom: 0,
+                      left: 0,
+                      right: 0,
+                      height: 180,
+                      child: IgnorePointer(
+                        child: DecoratedBox(
+                          decoration: BoxDecoration(
+                            gradient: LinearGradient(
+                              begin: Alignment.topCenter,
+                              end: Alignment.bottomCenter,
+                              colors: [Colors.transparent, Color(0x8C000000)],
+                            ),
+                          ),
+                        ),
+                      ),
+                    ),
+                  ],
                   if (isVideo &&
                       c.state == CallState.connected &&
                       c.localVideoTrack != null &&
@@ -131,8 +173,12 @@ class _CallPageState extends State<CallPage> {
                             ),
                           ),
                         ),
-                      SizedBox(height: widget.onMinimize != null ? 16 : 64),
-                      if (!isVideo || c.remoteVideoTrack == null) ...[
+                      SizedBox(
+                        height: showRemoteVideo
+                            ? 12
+                            : (widget.onMinimize != null ? 16 : 64),
+                      ),
+                      if (!showRemoteVideo) ...[
                         WeChatAvatar(
                           url: c.peerAvatar,
                           name: c.peerName,
@@ -150,13 +196,43 @@ class _CallPageState extends State<CallPage> {
                         ),
                         const SizedBox(height: 10),
                       ],
-                      Text(
-                        statusText,
-                        style: TextStyle(
-                          color: Colors.white.withValues(alpha: 0.85),
-                          fontSize: 15,
+                      if (showRemoteVideo && statusText.isNotEmpty)
+                        Container(
+                          padding: const EdgeInsets.symmetric(
+                            horizontal: 12,
+                            vertical: 4,
+                          ),
+                          decoration: BoxDecoration(
+                            color: Colors.black.withValues(alpha: 0.35),
+                            borderRadius: BorderRadius.circular(14),
+                          ),
+                          child: Text(
+                            statusText,
+                            style: const TextStyle(
+                              color: Colors.white,
+                              fontSize: 15,
+                              fontWeight: FontWeight.w500,
+                              fontFeatures: [FontFeature.tabularFigures()],
+                            ),
+                          ),
+                        )
+                      else
+                        Text(
+                          statusText,
+                          style: TextStyle(
+                            color: Colors.white.withValues(alpha: 0.9),
+                            fontSize: 15,
+                            fontFeatures: const [FontFeature.tabularFigures()],
+                            shadows: hasVideoBackdrop
+                                ? const [
+                                    Shadow(
+                                      color: Colors.black54,
+                                      blurRadius: 4,
+                                    ),
+                                  ]
+                                : null,
+                          ),
                         ),
-                      ),
                       const Spacer(),
                       Padding(
                         padding: const EdgeInsets.only(bottom: 48),
@@ -211,16 +287,25 @@ class _CallPageState extends State<CallPage> {
           backgroundColor: const Color(0xFFFA5151),
           onTap: c.hangup,
         ),
-        if (isVideo)
+        if (isVideo) ...[
           _CircleAction(
             icon: c.cameraEnabled
-                ? Icons.cameraswitch_rounded
+                ? Icons.videocam_rounded
                 : Icons.videocam_off_rounded,
-            label: c.cameraEnabled ? '翻转' : '摄像头已关',
-            backgroundColor: Colors.white24,
-            onTap: c.cameraEnabled ? c.switchCamera : c.toggleCamera,
-          )
-        else
+            label: c.cameraEnabled ? '摄像头已开' : '摄像头已关',
+            backgroundColor: c.cameraEnabled ? Colors.white24 : Colors.white,
+            iconColor: c.cameraEnabled ? Colors.white : Colors.black87,
+            onTap: c.toggleCamera,
+          ),
+          _CircleAction(
+            icon: Icons.cameraswitch_rounded,
+            label: '翻转',
+            backgroundColor:
+                c.cameraEnabled ? Colors.white24 : Colors.white10,
+            iconColor: c.cameraEnabled ? Colors.white : Colors.white38,
+            onTap: c.cameraEnabled ? c.switchCamera : null,
+          ),
+        ] else
           _CircleAction(
             icon: c.speakerEnabled
                 ? Icons.volume_up_rounded
@@ -248,7 +333,7 @@ class _CircleAction extends StatelessWidget {
   final String label;
   final Color backgroundColor;
   final Color iconColor;
-  final VoidCallback onTap;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
@@ -271,7 +356,11 @@ class _CircleAction extends StatelessWidget {
         const SizedBox(height: 8),
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 12),
+          style: const TextStyle(
+            color: Colors.white,
+            fontSize: 12,
+            shadows: [Shadow(color: Colors.black54, blurRadius: 4)],
+          ),
         ),
       ],
     );

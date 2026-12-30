@@ -248,6 +248,7 @@ class MessageFormatter {
       return tip.isEmpty ? '' : '[$tip]';
     }
 
+    final isSelf = msg.sendID != null && msg.sendID == OpenIM.iMManager.userID;
     final body = switch (msg.contentType) {
       MessageType.text => msg.textElem?.content ?? '',
       MessageType.atText => formatAtText(msg),
@@ -266,7 +267,7 @@ class MessageFormatter {
             : '[富文本消息]',
       MessageType.custom || MessageType.customMsgNotTriggerConversation => () {
         final call = parseCallMessage(msg);
-        if (call != null) return formatCallPreview(call);
+        if (call != null) return formatCallPreview(call, isSelf: isSelf);
         final meeting = parseMeetingMessage(msg);
         if (meeting != null) return '[会议] ${meeting.title}';
         return msg.customElem?.description?.trim().isNotEmpty == true
@@ -277,7 +278,6 @@ class MessageFormatter {
     };
     if (body.isEmpty) return '';
 
-    final isSelf = msg.sendID != null && msg.sendID == OpenIM.iMManager.userID;
     final sender = msg.senderNickname?.trim() ?? '';
     if (info.isGroupChat && !isSelf && sender.isNotEmpty) {
       return '$sender: $body';
@@ -317,7 +317,9 @@ class MessageFormatter {
       case MessageType.customMsgNotTriggerConversation:
         final call = parseCallMessage(msg);
         if (call != null) {
-          return formatCallPreview(call);
+          final isSelf =
+              msg.sendID != null && msg.sendID == OpenIM.iMManager.userID;
+          return formatCallPreview(call, isSelf: isSelf);
         }
         final meeting = parseMeetingMessage(msg);
         if (meeting != null) {

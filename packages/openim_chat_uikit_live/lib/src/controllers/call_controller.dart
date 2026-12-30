@@ -83,6 +83,7 @@ class CallController extends ChangeNotifier {
   bool _disposed = false;
   LocalVideoTrack? _localVideoTrack;
   RemoteVideoTrack? _remoteVideoTrack;
+  bool _remoteVideoMuted = false;
   int _roomSeq = 0;
 
   CallState get state => _state;
@@ -98,6 +99,7 @@ class CallController extends ChangeNotifier {
   bool get isOutgoing => _isOutgoing;
   LocalVideoTrack? get localVideoTrack => _localVideoTrack;
   RemoteVideoTrack? get remoteVideoTrack => _remoteVideoTrack;
+  bool get remoteVideoMuted => _remoteVideoMuted;
 
   String get formattedDuration {
     final m = (_durationSeconds ~/ 60).toString().padLeft(2, '0');
@@ -147,6 +149,7 @@ class CallController extends ChangeNotifier {
     _isFrontCamera = true;
     _localVideoTrack = null;
     _remoteVideoTrack = null;
+    _remoteVideoMuted = false;
 
     final roomID =
         'call_${_selfUserID}_${peerUserID}_${DateTime.now().millisecondsSinceEpoch}_${_roomSeq++}';
@@ -343,6 +346,9 @@ class CallController extends ChangeNotifier {
           }
         } catch (e) {
           debugPrint('switchCamera failed: $e');
+          if (!_disposed && _localVideoTrack == track && isBusy) {
+            onNotice?.call('无法切换摄像头');
+          }
         }
       });
 
@@ -379,6 +385,7 @@ class CallController extends ChangeNotifier {
           _isFrontCamera = true;
           _localVideoTrack = null;
           _remoteVideoTrack = null;
+          _remoteVideoMuted = false;
           _setState(CallState.incoming);
           _startRingTimeout(inv.timeout + 2);
           _resolvePeer(inv.inviterUserID);
@@ -447,7 +454,18 @@ class CallController extends ChangeNotifier {
 
   Future<void> _connectRoom(CallCertificate cert) async {
     await _disposeRoom();
-    final room = Room();
+    final room = Room(
+      roomOptions: const RoomOptions(
+        adaptiveStream: true,
+        dynacast: true,
+        defaultCameraCaptureOptions: CameraCaptureOptions(
+          params: VideoParametersPresets.h540_169,
+        ),
+        defaultVideoPublishOptions: VideoPublishOptions(
+          simulcast: true,
+        ),
+      ),
+    );
     final listener = room.createListener();
     _room = room;
     _roomListener = listener;
@@ -456,12 +474,28 @@ class CallController extends ChangeNotifier {
       ..on<TrackSubscribedEvent>((event) {
         if (event.track is RemoteVideoTrack) {
           _remoteVideoTrack = event.track as RemoteVideoTrack;
+          _remoteVideoMuted = event.publication.muted;
           _safeNotify();
         }
       })
       ..on<TrackUnsubscribedEvent>((event) {
         if (event.track == _remoteVideoTrack) {
           _remoteVideoTrack = null;
+          _remoteVideoMuted = false;
+          _safeNotify();
+        }
+      })
+      ..on<TrackMutedEvent>((event) {
+        if (event.participant is RemoteParticipant &&
+            event.publication.kind == TrackType.VIDEO) {
+          _remoteVideoMuted = true;
+          _safeNotify();
+        }
+      })
+      ..on<TrackUnmutedEvent>((event) {
+        if (event.participant is RemoteParticipant &&
+            event.publication.kind == TrackType.VIDEO) {
+          _remoteVideoMuted = false;
           _safeNotify();
         }
       })
@@ -626,6 +660,7 @@ class CallController extends ChangeNotifier {
 
     _localVideoTrack = null;
     _remoteVideoTrack = null;
+    _remoteVideoMuted = false;
     _invitation = null;
 
     // Close CallPage immediately; do not block UI teardown on network record
