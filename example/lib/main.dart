@@ -306,9 +306,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       },
       onError: (err) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context).showSnackBar(
-          SnackBar(content: Text('通话失败: $err')),
-        );
+        final raw = err.toString();
+        final friendly = raw.contains('NotAllowedError')
+            ? '未获得麦克风或摄像头权限，请在系统设置中开启'
+            : '通话失败: $err';
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(friendly)));
       },
     )
       ..addListener(_syncCallRing)
