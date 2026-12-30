@@ -1113,27 +1113,33 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     final target = await showModalBottomSheet<ConversationInfo>(
       context: context,
       builder: (sheetCtx) => SafeArea(
-        child: ListView.builder(
-          shrinkWrap: true,
-          itemCount: conversations.length,
-          itemBuilder: (_, i) {
-            final c = conversations[i];
-            final name = c.showName?.trim().isNotEmpty == true
-                ? c.showName!
-                : c.conversationID;
-            return ListTile(
-              leading: WeChatAvatar(
-                url: c.faceURL,
-                name: name,
-                size: 36,
-                radius: 5,
-                isGroup: c.isGroupChat,
+        child: conversations.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 36),
+                child: Center(child: Text('暂无可分享的会话')),
+              )
+            : ListView.builder(
+                shrinkWrap: true,
+                itemCount: conversations.length,
+                itemBuilder: (_, i) {
+                  final c = conversations[i];
+                  final name = c.showName?.trim().isNotEmpty == true
+                      ? c.showName!
+                      : c.conversationID;
+                  return ListTile(
+                    leading: WeChatAvatar(
+                      url: c.faceURL,
+                      name: name,
+                      size: 36,
+                      radius: 5,
+                      isGroup: c.isGroupChat,
+                    ),
+                    title: Text(name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () => Navigator.pop(sheetCtx, c),
+                  );
+                },
               ),
-              title: Text(name, maxLines: 1, overflow: TextOverflow.ellipsis),
-              onTap: () => Navigator.pop(sheetCtx, c),
-            );
-          },
-        ),
       ),
     );
     if (target == null) return;
@@ -1165,6 +1171,36 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<String?> _promptMeetingPasswordDialog() async {
+    final controller = TextEditingController();
+    final result = await showDialog<String>(
+      context: context,
+      builder: (dialogCtx) => AlertDialog(
+        title: const Text('输入入会密码'),
+        content: TextField(
+          controller: controller,
+          autofocus: true,
+          obscureText: true,
+          decoration: const InputDecoration(hintText: '请输入会议密码'),
+          onSubmitted: (v) => Navigator.of(dialogCtx).pop(v.trim()),
+        ),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.of(dialogCtx).pop(null),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () =>
+                Navigator.of(dialogCtx).pop(controller.text.trim()),
+            child: const Text('加入'),
+          ),
+        ],
+      ),
+    );
+    controller.dispose();
+    return result;
+  }
+
   void _openMeetingRoom(
     NavigatorState nav,
     MeetingInfo meeting, {
@@ -1187,17 +1223,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           final needsPassword =
               lower.contains('password') || lower.contains('密码');
           if (!needsPassword || !mounted) rethrow;
-          final pwd = await showDialog<({String first, String second})>(
-            context: context,
-            builder: (_) => const _TwoFieldDialog(
-              title: '输入入会密码',
-              firstHint: '请输入会议密码',
-              secondHint: '备注（可选）',
-              confirmLabel: '加入',
-            ),
-          );
-          final password = pwd?.first.trim() ?? '';
-          if (password.isEmpty) rethrow;
+          final password = await _promptMeetingPasswordDialog();
+          if (password == null || password.isEmpty) {
+            throw StateError('已取消输入会议密码');
+          }
           final res = await _callMeetingApi(
             path: '/meeting/join',
             body: {'meetingID': roomID, 'password': password},
@@ -1211,11 +1240,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       },
       onError: (e) {
         if (!mounted) return;
+        if (e.toString().contains('已取消输入会议密码')) return;
         showWeChatToast(context, '加入会议失败: $e');
       },
     );
     nav
-        .push(
+        .push<bool>(
           MaterialPageRoute(
             builder: (_) => MeetingRoomPage(
               controller: ctrl,
@@ -1223,9 +1253,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             ),
           ),
         )
-        .then((_) {
+        .then((endMeeting) {
       if (!_isOnLoginPage &&
           !_handlingInvalidSession &&
+          endMeeting == true &&
           meeting.creatorUserID == OpenIM.iMManager.userID) {
         _endMeetingOnServer(meeting.meetingID);
       }

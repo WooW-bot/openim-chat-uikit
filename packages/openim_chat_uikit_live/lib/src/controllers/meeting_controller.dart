@@ -66,6 +66,7 @@ class MeetingController extends ChangeNotifier {
 
   bool _connecting = false;
   bool _connected = false;
+  bool _disconnected = false;
   bool _leaving = false;
   bool _micEnabled = true;
   bool _cameraEnabled = true;
@@ -79,6 +80,8 @@ class MeetingController extends ChangeNotifier {
 
   bool get isConnecting => _connecting;
   bool get isConnected => _connected;
+  bool get isDisconnected => _disconnected;
+  bool get isHost => meeting.creatorUserID == _selfUserID;
   bool get micEnabled => _micEnabled;
   bool get cameraEnabled => _cameraEnabled;
   bool get screenShareEnabled => _screenShareEnabled;
@@ -139,6 +142,7 @@ class MeetingController extends ChangeNotifier {
           _durationTimer?.cancel();
           _meetingStopwatch.stop();
           if (wasConnected && !_leaving && !_disposed) {
+            _disconnected = true;
             onNotice?.call('会议连接已断开');
           }
           _safeNotify();
@@ -254,7 +258,7 @@ class MeetingController extends ChangeNotifier {
         final pubs = room.localParticipant?.videoTrackPublications ?? const [];
         LocalVideoTrack? localTrack;
         for (final p in pubs) {
-          if (p.track is LocalVideoTrack) {
+          if (!p.isScreenShare && p.track is LocalVideoTrack) {
             localTrack = p.track as LocalVideoTrack;
             break;
           }
@@ -335,6 +339,7 @@ class MeetingController extends ChangeNotifier {
           }
         }
       }
+      _screenShareEnabled = sharing;
       list.add(
         MeetingParticipant(
           identity: local.identity,

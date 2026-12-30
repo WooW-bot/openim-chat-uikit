@@ -23,16 +23,56 @@ class MeetingRoomPage extends StatefulWidget {
 }
 
 class _MeetingRoomPageState extends State<MeetingRoomPage> {
+  bool _popped = false;
+
   @override
   void initState() {
     super.initState();
-    widget.controller.join();
+    widget.controller.addListener(_onControllerChanged);
+    widget.controller.join().then((_) {
+      if (mounted && !_popped && !widget.controller.isConnected) {
+        _popped = true;
+        Navigator.of(context).pop(false);
+      }
+    });
+  }
+
+  void _onControllerChanged() {
+    if (mounted && !_popped && widget.controller.isDisconnected) {
+      _popped = true;
+      Navigator.of(context).pop(false);
+    }
+  }
+
+  @override
+  void dispose() {
+    widget.controller.removeListener(_onControllerChanged);
+    super.dispose();
   }
 
   Future<void> _leaveAndPop() async {
+    if (_popped) return;
+    var endMeeting = false;
+    if (widget.controller.isHost && widget.controller.isConnected) {
+      final choice = await showWeChatActionSheet<bool>(
+        context: context,
+        title: '离开会议后可选择仅自己离开或结束全员会议',
+        items: const [
+          WeChatActionSheetItem<bool>(label: '仅自己离开', value: false),
+          WeChatActionSheetItem<bool>(
+            label: '结束会议',
+            value: true,
+            isDestructive: true,
+          ),
+        ],
+      );
+      if (choice == null || !mounted || _popped) return;
+      endMeeting = choice;
+    }
+    _popped = true;
     final nav = Navigator.of(context);
     widget.controller.leave();
-    if (mounted) nav.pop();
+    if (mounted) nav.pop(endMeeting);
   }
 
   void _showMembersSheet(MeetingController c) {
@@ -79,6 +119,8 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
                         ),
                         title: Text(
                           '${m.name}${m.isLocal ? ' (我)' : ''}${isHost ? ' · 主持人' : ''}',
+                          maxLines: 1,
+                          overflow: TextOverflow.ellipsis,
                           style: const TextStyle(color: Colors.white),
                         ),
                         trailing: Row(
