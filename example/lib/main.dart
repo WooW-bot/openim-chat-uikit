@@ -1027,35 +1027,301 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
-  Future<void> _openMeetingSheet() async {
-    final action = await showWeChatActionSheet<String>(
-      context: context,
-      items: const [
-        WeChatActionSheetItem(label: '发起会议', value: 'start'),
-        WeChatActionSheetItem(label: '加入会议', value: 'join'),
-      ],
-    );
-    if (action == 'start') {
-      _promptStartMeeting();
-    } else if (action == 'join') {
-      _promptJoinMeeting();
+  Future<List<Map<String, dynamic>>> _fetchLiveMeetings(String kind) async {
+    final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || widget.chatToken.isEmpty) {
+      return const [];
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 10);
+    try {
+      final req = await client
+          .postUrl(Uri.parse('$base/meeting/list'))
+          .timeout(const Duration(seconds: 10));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write(jsonEncode({'kind': kind}));
+      final resp = await req.close().timeout(const Duration(seconds: 10));
+      final text = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 10));
+      final json = jsonDecode(text) as Map<String, dynamic>;
+      if (json['errCode'] != 0) {
+        return const [];
+      }
+      final data = json['data'];
+      if (data is Map && data['meetings'] is List) {
+        return (data['meetings'] as List)
+            .whereType<Map>()
+            .map((e) => Map<String, dynamic>.from(e))
+            .toList();
+      }
+      return const [];
+    } finally {
+      client.close();
     }
   }
 
-  Future<void> _openVoiceRoomSheet() async {
-    final action = await showWeChatActionSheet<String>(
+  Future<void> _showRoomHubSheet({required bool isVoiceRoom}) async {
+    final kind = isVoiceRoom ? 'voice_room' : 'meeting';
+    final hubTitle = isVoiceRoom ? '语音房' : '视频会议';
+    final createLabel = isVoiceRoom ? '发起语音房' : '发起会议';
+    final accentColor =
+        isVoiceRoom ? const Color(0xFF07C160) : const Color(0xFF10AEFF);
+    final nav = Navigator.of(context);
+
+    await showModalBottomSheet<void>(
       context: context,
-      items: const [
-        WeChatActionSheetItem(label: '发起语音房', value: 'voice_start'),
-        WeChatActionSheetItem(label: '加入语音房', value: 'voice_join'),
-      ],
+      isScrollControlled: true,
+      backgroundColor: Colors.white,
+      shape: const RoundedRectangleBorder(
+        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
+      ),
+      builder: (sheetCtx) {
+        Future<List<Map<String, dynamic>>> loadFuture =
+            _fetchLiveMeetings(kind);
+        return StatefulBuilder(
+          builder: (ctx, setSheetState) {
+            return SafeArea(
+              top: false,
+              child: ConstrainedBox(
+                constraints: BoxConstraints(
+                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.68,
+                ),
+                child: Column(
+                  mainAxisSize: MainAxisSize.min,
+                  children: [
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
+                      child: Row(
+                        children: [
+                          Text(
+                            hubTitle,
+                            style: const TextStyle(
+                              fontSize: 17,
+                              fontWeight: FontWeight.w600,
+                            ),
+                          ),
+                          const Spacer(),
+                          IconButton(
+                            tooltip: '刷新',
+                            onPressed: () {
+                              setSheetState(() {
+                                loadFuture = _fetchLiveMeetings(kind);
+                              });
+                            },
+                            icon: const Icon(Icons.refresh_rounded, size: 20),
+                          ),
+                        ],
+                      ),
+                    ),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
+                      child: Row(
+                        children: [
+                          Expanded(
+                            child: ElevatedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(sheetCtx);
+                                if (isVoiceRoom) {
+                                  _promptStartVoiceRoom();
+                                } else {
+                                  _promptStartMeeting();
+                                }
+                              },
+                              style: ElevatedButton.styleFrom(
+                                backgroundColor: accentColor,
+                                foregroundColor: Colors.white,
+                                elevation: 0,
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: const Icon(Icons.add_rounded, size: 18),
+                              label: Text(createLabel),
+                            ),
+                          ),
+                          const SizedBox(width: 10),
+                          Expanded(
+                            child: OutlinedButton.icon(
+                              onPressed: () {
+                                Navigator.pop(sheetCtx);
+                                if (isVoiceRoom) {
+                                  _promptJoinVoiceRoom();
+                                } else {
+                                  _promptJoinMeeting();
+                                }
+                              },
+                              style: OutlinedButton.styleFrom(
+                                padding:
+                                    const EdgeInsets.symmetric(vertical: 11),
+                                shape: RoundedRectangleBorder(
+                                  borderRadius: BorderRadius.circular(8),
+                                ),
+                              ),
+                              icon: const Icon(Icons.dialpad_rounded, size: 17),
+                              label: const Text('输入号加入'),
+                            ),
+                          ),
+                        ],
+                      ),
+                    ),
+                    const Divider(height: 0.5, thickness: 0.5),
+                    Padding(
+                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
+                      child: Align(
+                        alignment: Alignment.centerLeft,
+                        child: Text(
+                          '正在进行的$hubTitle',
+                          style: const TextStyle(
+                            fontSize: 13,
+                            color: Color(0xFF888888),
+                            fontWeight: FontWeight.w500,
+                          ),
+                        ),
+                      ),
+                    ),
+                    Flexible(
+                      child: FutureBuilder<List<Map<String, dynamic>>>(
+                        future: loadFuture,
+                        builder: (_, snap) {
+                          if (snap.connectionState == ConnectionState.waiting) {
+                            return const Padding(
+                              padding: EdgeInsets.symmetric(vertical: 32),
+                              child: Center(
+                                child: SizedBox(
+                                  width: 22,
+                                  height: 22,
+                                  child: CircularProgressIndicator(
+                                    strokeWidth: 2,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          final rooms = snap.data ?? const [];
+                          if (rooms.isEmpty) {
+                            return Padding(
+                              padding: const EdgeInsets.symmetric(vertical: 32),
+                              child: Center(
+                                child: Text(
+                                  '当前暂无在线$hubTitle',
+                                  style: const TextStyle(
+                                    color: Color(0xFF999999),
+                                    fontSize: 14,
+                                  ),
+                                ),
+                              ),
+                            );
+                          }
+                          return ListView.separated(
+                            shrinkWrap: true,
+                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
+                            itemCount: rooms.length,
+                            separatorBuilder: (_, __) =>
+                                const Divider(height: 0.5, indent: 56),
+                            itemBuilder: (_, i) {
+                              final item = rooms[i];
+                              final id = (item['meetingID'] ?? '').toString();
+                              final title = (item['title'] ?? hubTitle)
+                                  .toString();
+                              final hasPassword = item['hasPassword'] == true;
+                              return ListTile(
+                                contentPadding: const EdgeInsets.symmetric(
+                                  horizontal: 6,
+                                  vertical: 2,
+                                ),
+                                leading: Container(
+                                  width: 40,
+                                  height: 40,
+                                  decoration: BoxDecoration(
+                                    color: accentColor.withValues(alpha: 0.14),
+                                    borderRadius: BorderRadius.circular(8),
+                                  ),
+                                  child: Icon(
+                                    isVoiceRoom
+                                        ? Icons.spatial_audio_off_rounded
+                                        : Icons.video_call_rounded,
+                                    color: accentColor,
+                                    size: 22,
+                                  ),
+                                ),
+                                title: Row(
+                                  children: [
+                                    Flexible(
+                                      child: Text(
+                                        title,
+                                        maxLines: 1,
+                                        overflow: TextOverflow.ellipsis,
+                                        style: const TextStyle(
+                                          fontSize: 15,
+                                          fontWeight: FontWeight.w500,
+                                        ),
+                                      ),
+                                    ),
+                                    if (hasPassword) ...[
+                                      const SizedBox(width: 4),
+                                      const Icon(
+                                        Icons.lock_outline_rounded,
+                                        size: 14,
+                                        color: Color(0xFF999999),
+                                      ),
+                                    ],
+                                  ],
+                                ),
+                                subtitle: Text(
+                                  '${isVoiceRoom ? '房号' : '会议号'} $id',
+                                  style: const TextStyle(
+                                    fontSize: 12,
+                                    color: Color(0xFF888888),
+                                  ),
+                                ),
+                                trailing: TextButton(
+                                  onPressed: () {
+                                    Navigator.pop(sheetCtx);
+                                    if (isVoiceRoom) {
+                                      _openVoiceRoom(
+                                        nav,
+                                        VoiceRoomInfo.fromDataMap(item),
+                                      );
+                                    } else {
+                                      _openMeetingRoom(
+                                        nav,
+                                        MeetingInfo.fromDataMap(item),
+                                      );
+                                    }
+                                  },
+                                  child: Text(
+                                    '加入',
+                                    style: TextStyle(
+                                      color: accentColor,
+                                      fontWeight: FontWeight.w600,
+                                    ),
+                                  ),
+                                ),
+                              );
+                            },
+                          );
+                        },
+                      ),
+                    ),
+                  ],
+                ),
+              ),
+            );
+          },
+        );
+      },
     );
-    if (action == 'voice_start') {
-      _promptStartVoiceRoom();
-    } else if (action == 'voice_join') {
-      _promptJoinVoiceRoom();
-    }
   }
+
+  Future<void> _openMeetingSheet() => _showRoomHubSheet(isVoiceRoom: false);
+
+  Future<void> _openVoiceRoomSheet() => _showRoomHubSheet(isVoiceRoom: true);
 
   Future<void> _promptStartVoiceRoom() async {
     final nav = Navigator.of(context);
@@ -1077,7 +1343,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     try {
       final res = await _callMeetingApi(
         path: '/meeting/create',
-        body: {'title': result.first, 'password': result.second},
+        body: {
+          'title': result.first,
+          'password': result.second,
+          'kind': 'voice_room',
+        },
       );
       if (!mounted) return;
       final room = VoiceRoomInfo(
@@ -1152,7 +1422,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     try {
       final res = await _callMeetingApi(
         path: '/meeting/create',
-        body: {'title': result.first, 'password': result.second},
+        body: {
+          'title': result.first,
+          'password': result.second,
+          'kind': 'meeting',
+        },
       );
       if (!mounted) return;
       _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
