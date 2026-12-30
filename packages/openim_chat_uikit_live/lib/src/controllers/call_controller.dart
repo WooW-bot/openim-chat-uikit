@@ -373,12 +373,14 @@ class CallController extends ChangeNotifier {
             }
             return;
           }
-          _finish(recordState: _isOutgoing ? 'beRejected' : null);
+          // Callee already wrote the single 901 'reject' record.
+          _finish(recordState: null);
           break;
         case CallSignalingType.cancel:
           if (!_matchesActiveRoom(inv)) return;
           _cancelRingTimer();
-          _finish(recordState: _isOutgoing ? null : 'beCanceled');
+          // Caller already wrote the single 901 'cancel'/'timeout' record.
+          _finish(recordState: null);
           break;
         case CallSignalingType.hangup:
           if (!_matchesActiveRoom(inv)) return;
