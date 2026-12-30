@@ -151,11 +151,6 @@ class CallController extends ChangeNotifier {
     _startRingTimeout(invitation.timeout);
 
     try {
-      await _sendSignal(
-        customType: CallSignalingType.invite,
-        invitation: invitation,
-        recvUserID: peerUserID,
-      );
       final cert = await fetchCertificate(roomID, _selfUserID);
       if (_disposed || _state == CallState.ended || _state == CallState.idle) {
         return;
@@ -166,6 +161,14 @@ class CallController extends ChangeNotifier {
         return;
       }
       await _connectRoom(cert);
+      if (_disposed || _state == CallState.ended || _state == CallState.idle) {
+        return;
+      }
+      await _sendSignal(
+        customType: CallSignalingType.invite,
+        invitation: invitation,
+        recvUserID: peerUserID,
+      );
     } catch (e) {
       debugPrint('CallController.startCall failed: $e');
       onError?.call(e);
@@ -181,16 +184,19 @@ class CallController extends ChangeNotifier {
     _setState(CallState.connecting);
 
     try {
-      await _sendSignal(
-        customType: CallSignalingType.accept,
-        invitation: inv,
-        recvUserID: inv.inviterUserID,
-      );
       final cert = await fetchCertificate(inv.roomID, _selfUserID);
       if (_disposed || _state == CallState.ended || _state == CallState.idle) {
         return;
       }
       await _connectRoom(cert);
+      if (_disposed || _state == CallState.ended || _state == CallState.idle) {
+        return;
+      }
+      await _sendSignal(
+        customType: CallSignalingType.accept,
+        invitation: inv,
+        recvUserID: inv.inviterUserID,
+      );
       if (_state == CallState.connecting) {
         _setState(CallState.connected);
         _startDurationTimer();
@@ -345,12 +351,14 @@ class CallController extends ChangeNotifier {
           if (!_matchesActiveRoom(inv)) return;
           _cancelRingTimer();
           if (_state == CallState.incoming) {
-            // Another device signed in with the same userID accepted.
-            onOtherDeviceHandled?.call(true);
-            _finish(recordState: null);
+            // Only treat as handled on another device if sent by self userID.
+            if (msg.sendID == _selfUserID) {
+              onOtherDeviceHandled?.call(true);
+              _finish(recordState: null);
+            }
             return;
           }
-          if (_state != CallState.connected) {
+          if (_isOutgoing && _state != CallState.connected) {
             _setState(CallState.connected);
             _startDurationTimer();
           }
@@ -359,8 +367,10 @@ class CallController extends ChangeNotifier {
           if (!_matchesActiveRoom(inv)) return;
           _cancelRingTimer();
           if (_state == CallState.incoming) {
-            onOtherDeviceHandled?.call(false);
-            _finish(recordState: null);
+            if (msg.sendID == _selfUserID) {
+              onOtherDeviceHandled?.call(false);
+              _finish(recordState: null);
+            }
             return;
           }
           _finish(recordState: _isOutgoing ? 'beRejected' : null);
@@ -522,7 +532,19 @@ class CallController extends ChangeNotifier {
     _ringTimer = Timer(Duration(seconds: seconds), () {
       if (_disposed || !isBusy) return;
       if (_state == CallState.calling || _state == CallState.incoming) {
-        _finish(recordState: 'timeout');
+        final inv = _invitation;
+        final recv = _peerUserID;
+        if (_isOutgoing && inv != null && recv != null && recv.isNotEmpty) {
+          unawaited(_sendSignal(
+            customType: CallSignalingType.cancel,
+            invitation: inv,
+            recvUserID: recv,
+          ));
+          _finish(recordState: 'timeout');
+        } else {
+          // Callee safety timeout exits silently so caller writes the single 901 record.
+          _finish(recordState: null);
+        }
       }
     });
   }
