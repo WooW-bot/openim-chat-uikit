@@ -21,6 +21,7 @@ class CallController extends ChangeNotifier {
     this.onResolvePeerInfo,
     this.onBusyLine,
     this.onOtherDeviceHandled,
+    this.onNotice,
     this.onError,
   });
 
@@ -37,6 +38,9 @@ class CallController extends ChangeNotifier {
   /// Optional resolver for peer display name and avatar on incoming calls.
   final Future<({String name, String? avatar})> Function(String userID)?
       onResolvePeerInfo;
+
+  /// Optional non-fatal notice callback (e.g. camera unavailable fallback).
+  final void Function(String message)? onNotice;
 
   /// Optional error callback for surfacing toast/snackbar messages.
   final void Function(Object error)? onError;
@@ -66,6 +70,15 @@ class CallController extends ChangeNotifier {
   bool _speakerEnabled = false;
   bool _isFrontCamera = true;
   bool _isOutgoing = false;
+  static const Duration _toggleCooldown = Duration(milliseconds: 300);
+  final AsyncActionGuard _cameraToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _cameraSwitchGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _micToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _speakerToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
   bool _finishing = false;
   bool _disposed = false;
   LocalVideoTrack? _localVideoTrack;
@@ -260,54 +273,78 @@ class CallController extends ChangeNotifier {
     await _finish(recordState: 'hangup');
   }
 
-  Future<void> toggleMic() async {
-    final next = !_micEnabled;
-    _micEnabled = next;
-    _safeNotify();
-    try {
-      await _room?.localParticipant?.setMicrophoneEnabled(next);
-    } catch (e) {
-      debugPrint('toggleMic failed: $e');
-    }
-  }
+  Future<void> toggleMic() => _micToggleGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !isBusy) return;
+        final prev = _micEnabled;
+        final next = !prev;
+        _micEnabled = next;
+        _safeNotify();
+        try {
+          await room.localParticipant?.setMicrophoneEnabled(next);
+        } catch (e) {
+          debugPrint('toggleMic failed: $e');
+          if (_disposed || _room != room || !isBusy) return;
+          _micEnabled = prev;
+          _safeNotify();
+        }
+      });
 
-  Future<void> toggleCamera() async {
-    final next = !_cameraEnabled;
-    _cameraEnabled = next;
-    _safeNotify();
-    try {
-      await _room?.localParticipant?.setCameraEnabled(next);
-      _syncLocalVideoTrack();
-    } catch (e) {
-      debugPrint('toggleCamera failed: $e');
-    }
-  }
+  Future<void> toggleCamera() => _cameraToggleGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !isBusy) return;
+        final prev = _cameraEnabled;
+        final next = !prev;
+        _cameraEnabled = next;
+        _safeNotify();
+        try {
+          await room.localParticipant?.setCameraEnabled(next);
+          if (!_disposed && _room == room && isBusy) {
+            _syncLocalVideoTrack();
+          }
+        } catch (e) {
+          debugPrint('toggleCamera failed: $e');
+          if (_disposed || _room != room || !isBusy) return;
+          _cameraEnabled = prev;
+          _safeNotify();
+          if (next) {
+            onNotice?.call('摄像头不可用，请检查权限或是否被占用');
+          }
+        }
+      });
 
-  Future<void> toggleSpeaker() async {
-    final next = !_speakerEnabled;
-    _speakerEnabled = next;
-    _safeNotify();
-    try {
-      await AudioManager.instance.setSpeakerOutputPreferred(next);
-    } catch (e) {
-      debugPrint('toggleSpeaker failed: $e');
-    }
-  }
+  Future<void> toggleSpeaker() => _speakerToggleGuard.run(() async {
+        if (_disposed || !isBusy) return;
+        final prev = _speakerEnabled;
+        final next = !prev;
+        _speakerEnabled = next;
+        _safeNotify();
+        try {
+          await AudioManager.instance.setSpeakerOutputPreferred(next);
+        } catch (e) {
+          debugPrint('toggleSpeaker failed: $e');
+          if (_disposed || !isBusy) return;
+          _speakerEnabled = prev;
+          _safeNotify();
+        }
+      });
 
-  Future<void> switchCamera() async {
-    final track = _localVideoTrack;
-    if (track == null) return;
-    final nextFront = !_isFrontCamera;
-    try {
-      await track.setCameraPosition(
-        nextFront ? CameraPosition.front : CameraPosition.back,
-      );
-      _isFrontCamera = nextFront;
-      _safeNotify();
-    } catch (e) {
-      debugPrint('switchCamera failed: $e');
-    }
-  }
+  Future<void> switchCamera() => _cameraSwitchGuard.run(() async {
+        final track = _localVideoTrack;
+        if (_disposed || track == null || !isBusy) return;
+        final nextFront = !_isFrontCamera;
+        try {
+          await track.setCameraPosition(
+            nextFront ? CameraPosition.front : CameraPosition.back,
+          );
+          if (!_disposed && _localVideoTrack == track && isBusy) {
+            _isFrontCamera = nextFront;
+            _safeNotify();
+          }
+        } catch (e) {
+          debugPrint('switchCamera failed: $e');
+        }
+      });
 
   void _handleOnlineMessage(Message msg) {
     if (_disposed || msg.contentType != MessageType.custom) return;
@@ -448,8 +485,19 @@ class CallController extends ChangeNotifier {
       connectOptions: const ConnectOptions(autoSubscribe: true),
     );
     await room.localParticipant?.setMicrophoneEnabled(_micEnabled);
-    if (_callType == CallType.video) {
-      await room.localParticipant?.setCameraEnabled(_cameraEnabled);
+    if (_callType == CallType.video && _cameraEnabled) {
+      try {
+        await room.localParticipant?.setCameraEnabled(true);
+      } catch (e) {
+        // Gracefully degrade to receive-only video when no camera is available
+        // (e.g. iOS Simulator or camera occupied by another app).
+        debugPrint('CallController._connectRoom setCameraEnabled failed: $e');
+        if (!_disposed && _room == room && isBusy) {
+          _cameraEnabled = false;
+          _safeNotify();
+          onNotice?.call('摄像头不可用，已切换为仅接收画面');
+        }
+      }
     }
     try {
       await AudioManager.instance.setSpeakerOutputPreferred(_speakerEnabled);

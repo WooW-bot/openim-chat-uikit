@@ -1305,6 +1305,10 @@ class MessageBubble extends StatelessWidget {
         );
       default:
         if (!showReadStatus) return null;
+        if (message.contentType == MessageType.customMsgNotTriggerConversation ||
+            MessageFormatter.parseCallMessage(message) != null) {
+          return null;
+        }
         final isRead = message.isRead ?? false;
         return Text(
           isRead ? '已读' : '未读',

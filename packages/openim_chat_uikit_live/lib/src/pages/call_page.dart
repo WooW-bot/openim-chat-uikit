@@ -30,6 +30,7 @@ class _CallPageState extends State<CallPage> {
   void initState() {
     super.initState();
     widget.controller.addListener(_onChanged);
+    WidgetsBinding.instance.addPostFrameCallback((_) => _onChanged());
   }
 
   void _onChanged() {

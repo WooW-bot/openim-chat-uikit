@@ -304,6 +304,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             SnackBar(content: Text(accepted ? '已在其他设备接听' : '已在其他设备拒绝')),
           );
       },
+      onNotice: (message) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(SnackBar(content: Text(message)));
+      },
       onError: (err) {
         if (!mounted) return;
         final raw = err.toString();

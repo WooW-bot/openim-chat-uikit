@@ -28,6 +28,7 @@ export 'src/pages/me_page.dart';
 export 'src/pages/merged_messages_page.dart';
 export 'src/pages/user_profile_page.dart';
 export 'src/theme/chat_theme.dart';
+export 'src/utils/async_action_guard.dart';
 export 'src/utils/image_path_resolver.dart';
 export 'src/utils/notification_handler.dart';
 export 'src/widgets/chat_input_bar.dart';
