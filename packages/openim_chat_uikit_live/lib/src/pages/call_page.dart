@@ -1,4 +1,5 @@
 import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
@@ -48,62 +49,73 @@ class _CallPageState extends State<CallPage> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) {
-          widget.controller.hangup();
-        }
-      },
-      child: Scaffold(
-        backgroundColor: const Color(0xFF1A1A1A),
-        body: ListenableBuilder(
-          listenable: widget.controller,
-          builder: (context, _) {
-            final c = widget.controller;
-            final isVideo = c.callType == CallType.video;
-            final statusText = switch (c.state) {
-              CallState.calling => '正在等待对方接受邀请...',
-              CallState.incoming =>
-                isVideo ? '邀请你视频通话' : '邀请你语音通话',
-              CallState.connecting => '连接中...',
-              CallState.connected => c.formattedDuration,
-              _ => '',
-            };
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) {
+            widget.controller.hangup();
+          }
+        },
+        child: Scaffold(
+          backgroundColor: const Color(0xFF1A1A1A),
+          body: ListenableBuilder(
+            listenable: widget.controller,
+            builder: (context, _) {
+              final c = widget.controller;
+              final isVideo = c.callType == CallType.video;
+              final statusText = switch (c.state) {
+                CallState.calling => '正在等待对方接受邀请...',
+                CallState.incoming =>
+                  isVideo ? '邀请你视频通话' : '邀请你语音通话',
+                CallState.connecting => '连接中...',
+                CallState.connected => c.formattedDuration,
+                _ => '',
+              };
 
-            return Stack(
-              fit: StackFit.expand,
-              children: [
-                if (isVideo && c.remoteVideoTrack != null)
-                  VideoTrackRenderer(c.remoteVideoTrack!)
-                else if (isVideo &&
-                    c.localVideoTrack != null &&
-                    c.state != CallState.connected)
-                  VideoTrackRenderer(c.localVideoTrack!)
-                else
-                  Container(
-                    decoration: const BoxDecoration(
-                      gradient: LinearGradient(
-                        begin: Alignment.topCenter,
-                        end: Alignment.bottomCenter,
-                        colors: [Color(0xFF2B2E34), Color(0xFF15171A)],
+              return Stack(
+                fit: StackFit.expand,
+                children: [
+                  if (isVideo && c.remoteVideoTrack != null)
+                    VideoTrackRenderer(
+                      c.remoteVideoTrack!,
+                      fit: VideoViewFit.cover,
+                    )
+                  else if (isVideo &&
+                      c.localVideoTrack != null &&
+                      c.state != CallState.connected)
+                    VideoTrackRenderer(
+                      c.localVideoTrack!,
+                      fit: VideoViewFit.cover,
+                    )
+                  else
+                    Container(
+                      decoration: const BoxDecoration(
+                        gradient: LinearGradient(
+                          begin: Alignment.topCenter,
+                          end: Alignment.bottomCenter,
+                          colors: [Color(0xFF2B2E34), Color(0xFF15171A)],
+                        ),
                       ),
                     ),
-                  ),
-                if (isVideo &&
-                    c.state == CallState.connected &&
-                    c.localVideoTrack != null &&
-                    c.cameraEnabled)
-                  Positioned(
-                    top: MediaQuery.paddingOf(context).top + 56,
-                    right: 16,
-                    width: 96,
-                    height: 140,
-                    child: ClipRRect(
-                      borderRadius: BorderRadius.circular(8),
-                      child: VideoTrackRenderer(c.localVideoTrack!),
+                  if (isVideo &&
+                      c.state == CallState.connected &&
+                      c.localVideoTrack != null &&
+                      c.cameraEnabled)
+                    Positioned(
+                      top: MediaQuery.paddingOf(context).top + 56,
+                      right: 16,
+                      width: 96,
+                      height: 140,
+                      child: ClipRRect(
+                        borderRadius: BorderRadius.circular(8),
+                        child: VideoTrackRenderer(
+                          c.localVideoTrack!,
+                          fit: VideoViewFit.cover,
+                        ),
+                      ),
                     ),
-                  ),
                 SafeArea(
                   child: Column(
                     children: [
@@ -156,6 +168,7 @@ class _CallPageState extends State<CallPage> {
             );
           },
         ),
+      ),
       ),
     );
   }
