@@ -209,6 +209,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   bool _isCallRinging = false;
   int _tabIndex = 0;
   String? _statusBannerText;
+  bool _statusBannerIsError = false;
 
   @override
   void initState() {
@@ -288,6 +289,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     final pending = widget.pendingSession;
     if (pending != null) {
       _statusBannerText = '正在连接…';
+      _statusBannerIsError = false;
       unawaited(_restoreSessionInBackground(pending));
     }
   }
@@ -326,7 +328,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         await SessionStore.clear();
         await _resetToLoginPage(reason: '登录已过期，请重新登录');
       } else {
-        setState(() => _statusBannerText = '当前网络不可用，请检查网络设置');
+        setState(() {
+          _statusBannerText = '当前网络不可用，请检查网络设置';
+          _statusBannerIsError = true;
+        });
       }
     }
   }
@@ -1623,6 +1628,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           ConversationListPage(
             controller: _conversationCtrl,
             statusBannerText: _statusBannerText,
+            statusBannerIsError: _statusBannerIsError,
+            autoLoad: widget.pendingSession == null,
             onTapConversation: _openChat,
             onCreateGroupTap: () {
               Navigator.of(context).push(

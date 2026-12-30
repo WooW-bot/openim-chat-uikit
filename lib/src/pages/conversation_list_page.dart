@@ -27,6 +27,8 @@ class ConversationListPage extends StatefulWidget {
     this.onVoiceRoomTap,
     this.onScanTap,
     this.statusBannerText,
+    this.statusBannerIsError = true,
+    this.autoLoad = true,
     this.emptyBuilder,
   });
 
@@ -45,6 +47,11 @@ class ConversationListPage extends StatefulWidget {
   final VoidCallback? onScanTap;
   /// Optional top connection status banner (e.g. "正在连接…" / "当前网络不可用").
   final String? statusBannerText;
+  /// When `false`, renders [statusBannerText] with calm neutral styling
+  /// instead of the red error bar.
+  final bool statusBannerIsError;
+  /// Whether to trigger [controller.load] automatically in `initState`.
+  final bool autoLoad;
   final WidgetBuilder? emptyBuilder;
 
   @override
@@ -60,7 +67,9 @@ class _ConversationListPageState extends State<ConversationListPage> {
   void initState() {
     super.initState();
     _searchCtrl.addListener(_onSearchChanged);
-    widget.controller.load();
+    if (widget.autoLoad) {
+      widget.controller.load();
+    }
   }
 
   void _onSearchChanged() {
@@ -330,20 +339,33 @@ class _ConversationListPageState extends State<ConversationListPage> {
               widget.statusBannerText!.isNotEmpty)
             Container(
               width: double.infinity,
-              color: theme.dangerColor.withValues(alpha: 0.12),
+              color: widget.statusBannerIsError
+                  ? theme.dangerColor.withValues(alpha: 0.12)
+                  : theme.surfaceColor,
               padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
               child: Row(
                 children: [
-                  Icon(
-                    Icons.error_outline_rounded,
-                    size: 16,
-                    color: theme.dangerColor,
-                  ),
+                  if (widget.statusBannerIsError)
+                    Icon(
+                      Icons.error_outline_rounded,
+                      size: 16,
+                      color: theme.dangerColor,
+                    )
+                  else
+                    CupertinoActivityIndicator(
+                      radius: 7,
+                      color: theme.secondaryTextColor,
+                    ),
                   const SizedBox(width: 8),
                   Expanded(
                     child: Text(
                       widget.statusBannerText!,
-                      style: TextStyle(color: theme.dangerColor, fontSize: 13),
+                      style: TextStyle(
+                        color: widget.statusBannerIsError
+                            ? theme.dangerColor
+                            : theme.secondaryTextColor,
+                        fontSize: 13,
+                      ),
                     ),
                   ),
                 ],
