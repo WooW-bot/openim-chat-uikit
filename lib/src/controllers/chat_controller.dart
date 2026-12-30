@@ -816,6 +816,14 @@ class ChatController extends ChangeNotifier {
     );
     if (_disposed) return;
 
+    for (final id in ids) {
+      _burnDeadlinesMs.remove(id);
+      _pendingBurnIncomingIds.remove(id);
+    }
+    if (_burnDeadlinesMs.isEmpty) {
+      _burnTicker?.cancel();
+      _burnTicker = null;
+    }
     _messages.removeWhere(
       (m) =>
           (m.clientMsgID != null && ids.contains(m.clientMsgID)) ||
@@ -1338,24 +1346,32 @@ class ChatController extends ChangeNotifier {
   List<Message> _restoreOrExpireBurnDeadlines(Iterable<Message> items) {
     final now = DateTime.now().millisecondsSinceEpoch;
     final kept = <Message>[];
+    final expiredIds = <String>[];
+    final expiredSeqs = <int>[];
     for (final msg in items) {
       final deadline = _readBurnDeadlineFromLocalEx(msg);
       final id = msg.clientMsgID;
       if (deadline != null && id != null && id.isNotEmpty) {
         if (deadline <= now) {
-          OpenIM.iMManager.messageManager
-              .deleteMessageFromLocalStorage(
-                conversationID: conversationID,
-                clientMsgID: id,
-              )
-              .catchError((Object e) {
-            debugPrint('ChatController expired burn delete failed: $e');
-          });
+          expiredIds.add(id);
+          final seq = msg.seq ?? 0;
+          if (seq != 0) expiredSeqs.add(seq);
           continue;
         }
         _burnDeadlinesMs[id] = deadline;
       }
       kept.add(msg);
+    }
+    if (expiredIds.isNotEmpty) {
+      OpenIM.iMManager.messageManager
+          .deleteMessagesFromLocalStorage(
+            conversationID: conversationID,
+            clientMsgIDs: expiredIds,
+            seqs: expiredSeqs,
+          )
+          .catchError((Object e) {
+        debugPrint('ChatController expired burn delete failed: $e');
+      });
     }
     _ensureBurnTicker();
     return kept;
@@ -1413,21 +1429,34 @@ class ChatController extends ChangeNotifier {
       _burnDeadlinesMs.forEach((id, deadline) {
         if (deadline <= now) expired.add(id);
       });
+      final expiredIds = <String>[];
+      final expiredSeqs = <int>[];
       for (final id in expired) {
         _burnDeadlinesMs.remove(id);
+        _pendingBurnIncomingIds.remove(id);
         final idx = _messages.indexWhere((m) => m.clientMsgID == id);
         if (idx >= 0) {
           final target = _messages[idx];
-          _removeByClientMsgID(id);
-          OpenIM.iMManager.messageManager
-              .deleteMessageFromLocalStorage(
-                conversationID: conversationID,
-                clientMsgID: target.clientMsgID ?? id,
-              )
-              .catchError((Object e) {
-            debugPrint('ChatController burn delete failed: $e');
-          });
+          expiredIds.add(target.clientMsgID ?? id);
+          final seq = target.seq ?? 0;
+          if (seq != 0) expiredSeqs.add(seq);
         }
+      }
+      if (expiredIds.isNotEmpty) {
+        final expiredIdSet = expiredIds.toSet();
+        _messages.removeWhere(
+          (m) => m.clientMsgID != null && expiredIdSet.contains(m.clientMsgID),
+        );
+        _safeNotify();
+        OpenIM.iMManager.messageManager
+            .deleteMessagesFromLocalStorage(
+              conversationID: conversationID,
+              clientMsgIDs: expiredIds,
+              seqs: expiredSeqs,
+            )
+            .catchError((Object e) {
+          debugPrint('ChatController burn delete failed: $e');
+        });
       }
       if (_burnDeadlinesMs.isEmpty) {
         _burnTicker?.cancel();
