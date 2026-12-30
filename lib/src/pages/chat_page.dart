@@ -1753,60 +1753,22 @@ class _ChatPageState extends State<ChatPage> {
     }
   }
 
-  void _showCallActionSheet(BuildContext context, ChatThemeData theme) {
-    showModalBottomSheet<void>(
+  Future<void> _showCallActionSheet(
+    BuildContext context,
+    ChatThemeData theme,
+  ) async {
+    final choice = await showWeChatActionSheet<String>(
       context: context,
-      backgroundColor: theme.surfaceColor,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(12)),
-      ),
-      builder: (sheetCtx) => SafeArea(
-        top: false,
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            ListTile(
-              leading: Icon(
-                Icons.videocam_outlined,
-                color: theme.primaryTextColor,
-              ),
-              title: Text(
-                '视频通话',
-                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
-              ),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                widget.onVideoCallTap?.call();
-              },
-            ),
-            Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
-            ListTile(
-              leading: Icon(
-                Icons.call_outlined,
-                color: theme.primaryTextColor,
-              ),
-              title: Text(
-                '语音通话',
-                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
-              ),
-              onTap: () {
-                Navigator.of(sheetCtx).pop();
-                widget.onVoiceCallTap?.call();
-              },
-            ),
-            Container(height: 8, color: theme.pageBackground),
-            ListTile(
-              title: Text(
-                '取消',
-                textAlign: TextAlign.center,
-                style: TextStyle(color: theme.primaryTextColor, fontSize: 16),
-              ),
-              onTap: () => Navigator.of(sheetCtx).pop(),
-            ),
-          ],
-        ),
-      ),
+      items: const [
+        WeChatActionSheetItem(label: '视频通话', value: 'video'),
+        WeChatActionSheetItem(label: '语音通话', value: 'audio'),
+      ],
     );
+    if (choice == 'video') {
+      widget.onVideoCallTap?.call();
+    } else if (choice == 'audio') {
+      widget.onVoiceCallTap?.call();
+    }
   }
 
   void _showDefaultActions(
