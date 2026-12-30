@@ -1,6 +1,8 @@
 import 'dart:async';
+import 'dart:io';
 
 import 'package:flutter/foundation.dart';
+import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:livekit_client/livekit_client.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
@@ -202,6 +204,7 @@ class MeetingController extends ChangeNotifier {
       ..stop()
       ..reset();
     _connected = false;
+    unawaited(_setAndroidScreenShareService(false));
     _safeNotify();
     await _disposeRoom();
   }
@@ -297,18 +300,38 @@ class MeetingController extends ChangeNotifier {
         }
       });
 
+  static const MethodChannel _screenShareChannel =
+      MethodChannel('openim_chat_uikit/screen_share');
+
+  static Future<void> _setAndroidScreenShareService(bool start) async {
+    if (!Platform.isAndroid) return;
+    try {
+      await _screenShareChannel.invokeMethod<void>(start ? 'start' : 'stop');
+    } catch (_) {}
+  }
+
   Future<void> toggleScreenShare() => _screenShareGuard.run(() async {
         final room = _room;
         if (_disposed || room == null || !_connected) return;
         final next = !_screenShareEnabled;
         try {
+          if (next) {
+            await _setAndroidScreenShareService(true);
+            await Future<void>.delayed(const Duration(milliseconds: 120));
+          }
           await room.localParticipant?.setScreenShareEnabled(next);
+          if (!next) {
+            await _setAndroidScreenShareService(false);
+          }
           if (!_disposed && _room == room && _connected) {
             _screenShareEnabled = next;
             _syncParticipants();
           }
         } catch (e) {
           debugPrint('MeetingController.toggleScreenShare failed: $e');
+          if (next) {
+            await _setAndroidScreenShareService(false);
+          }
           if (!_disposed && _room == room && _connected) {
             onNotice?.call(next ? '无法开启屏幕共享' : '停止屏幕共享失败');
           }
@@ -339,7 +362,11 @@ class MeetingController extends ChangeNotifier {
           }
         }
       }
+      final wasSharing = _screenShareEnabled;
       _screenShareEnabled = sharing;
+      if (wasSharing && !sharing) {
+        unawaited(_setAndroidScreenShareService(false));
+      }
       list.add(
         MeetingParticipant(
           identity: local.identity,
