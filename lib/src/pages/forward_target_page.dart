@@ -256,6 +256,7 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
                           name: name,
                           size: 40,
                           radius: 5,
+                          isGroup: _isGroup(target),
                         ),
                         const SizedBox(width: 12),
                         Expanded(
@@ -549,6 +550,7 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
                                 name: name,
                                 size: 40,
                                 radius: 5,
+                                isGroup: _isGroup(c),
                               ),
                               const SizedBox(width: 12),
                               Expanded(
@@ -562,6 +564,14 @@ class _ForwardTargetPageState extends State<ForwardTargetPage> {
                                   ),
                                 ),
                               ),
+                              if (_isGroup(c))
+                                Text(
+                                  '群聊',
+                                  style: TextStyle(
+                                    color: theme.hintTextColor,
+                                    fontSize: 12,
+                                  ),
+                                ),
                             ],
                           ),
                         ),

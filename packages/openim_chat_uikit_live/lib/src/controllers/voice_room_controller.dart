@@ -44,6 +44,7 @@ class VoiceRoomController extends ChangeNotifier {
   bool _disconnected = false;
   bool _leaving = false;
   bool _disposed = false;
+  bool _canEndRoom = false;
   bool _micEnabled = false;
   bool _speakerEnabled = true;
   bool _handRaised = false;
@@ -52,6 +53,8 @@ class VoiceRoomController extends ChangeNotifier {
   static const int _maxChatMessages = 200;
   final Set<String> _speakerIds = {};
   final Set<String> _handRaisedIds = {};
+  final Map<String, ({String name, String? faceUrl})> _profiles = {};
+  final Set<String> _fetchingProfiles = {};
   Set<String> _activeSpeakerIds = const {};
   List<VoiceRoomParticipant> _participants = const [];
   final List<VoiceRoomChatMessage> _chatMessages = [];
@@ -60,6 +63,13 @@ class VoiceRoomController extends ChangeNotifier {
   bool get isConnected => _connected;
   bool get isDisconnected => _disconnected;
   bool get isHost => roomInfo.creatorUserID == _selfUserID;
+  bool get canEnd => isHost || _canEndRoom;
+
+  void setCanEndRoom(bool value) {
+    if (_canEndRoom == value) return;
+    _canEndRoom = value;
+    _safeNotify();
+  }
   bool get isSpeaker => isHost || _speakerIds.contains(_selfUserID);
   bool get micEnabled => _micEnabled;
   bool get speakerEnabled => _speakerEnabled;
@@ -505,12 +515,19 @@ class VoiceRoomController extends ChangeNotifier {
     }
 
     final list = <VoiceRoomParticipant>[];
+    final ids = <String>[];
     final local = room.localParticipant;
     if (local != null) {
+      ids.add(local.identity);
+      final profile = _profiles[local.identity];
+      final displayName = (profile != null && profile.name.isNotEmpty)
+          ? profile.name
+          : (local.name.isNotEmpty ? local.name : local.identity);
       list.add(
         VoiceRoomParticipant(
           identity: local.identity,
-          name: local.name.isNotEmpty ? local.name : local.identity,
+          name: displayName,
+          faceUrl: profile?.faceUrl,
           isLocal: true,
           role: roleOf(local.identity),
           micEnabled: _micEnabled,
@@ -521,10 +538,16 @@ class VoiceRoomController extends ChangeNotifier {
     }
 
     for (final remote in room.remoteParticipants.values) {
+      ids.add(remote.identity);
+      final profile = _profiles[remote.identity];
+      final displayName = (profile != null && profile.name.isNotEmpty)
+          ? profile.name
+          : (remote.name.isNotEmpty ? remote.name : remote.identity);
       list.add(
         VoiceRoomParticipant(
           identity: remote.identity,
-          name: remote.name.isNotEmpty ? remote.name : remote.identity,
+          name: displayName,
+          faceUrl: profile?.faceUrl,
           isLocal: false,
           role: roleOf(remote.identity),
           micEnabled: remote.isMicrophoneEnabled(),
@@ -535,6 +558,89 @@ class VoiceRoomController extends ChangeNotifier {
     }
 
     _participants = list;
+    _safeNotify();
+    _ensureProfiles(ids);
+  }
+
+  void _ensureProfiles(Iterable<String> userIds) {
+    final selfId = _selfUserID;
+    var updatedSync = false;
+    final missing = <String>[];
+
+    for (final id in userIds) {
+      if (id.isEmpty) continue;
+      if (id == selfId && !_profiles.containsKey(id)) {
+        final info = OpenIM.iMManager.userInfo;
+        final nick = info.nickname?.trim() ?? '';
+        final face = info.faceURL?.trim();
+        if (nick.isNotEmpty || (face != null && face.isNotEmpty)) {
+          _profiles[id] = (
+            name: nick,
+            faceUrl: (face != null && face.isNotEmpty) ? face : null,
+          );
+          updatedSync = true;
+          continue;
+        }
+      }
+      if (!_profiles.containsKey(id) && _fetchingProfiles.add(id)) {
+        missing.add(id);
+      }
+    }
+
+    if (updatedSync) {
+      // Re-run once synchronously to reflect local user info immediately.
+      _applyCachedProfiles();
+    }
+
+    if (missing.isEmpty) return;
+
+    unawaited(() async {
+      try {
+        final users = await OpenIM.iMManager.userManager.getUsersInfo(
+          userIDList: missing,
+        );
+        if (_disposed) return;
+        var changed = false;
+        for (final u in users) {
+          final id = u.userID?.trim() ?? '';
+          if (id.isEmpty) continue;
+          final nick = u.nickname?.trim() ?? '';
+          final face = u.faceURL?.trim();
+          _profiles[id] = (
+            name: nick,
+            faceUrl: (face != null && face.isNotEmpty) ? face : null,
+          );
+          changed = true;
+        }
+        if (changed) {
+          _applyCachedProfiles();
+        }
+      } catch (e) {
+        debugPrint('VoiceRoomController._ensureProfiles failed: $e');
+        for (final id in missing) {
+          _fetchingProfiles.remove(id);
+        }
+      }
+    }());
+  }
+
+  void _applyCachedProfiles() {
+    if (_disposed || _participants.isEmpty) return;
+    _participants = _participants.map((p) {
+      final profile = _profiles[p.identity];
+      if (profile == null) return p;
+      final nextName = profile.name.isNotEmpty ? profile.name : p.name;
+      return VoiceRoomParticipant(
+        identity: p.identity,
+        name: nextName,
+        faceUrl: profile.faceUrl ?? p.faceUrl,
+        isLocal: p.isLocal,
+        role: p.role,
+        micEnabled: p.micEnabled,
+        isSpeaking: p.isSpeaking,
+        handRaised: p.handRaised,
+      );
+    }).toList();
     _safeNotify();
   }
 

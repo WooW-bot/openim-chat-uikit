@@ -50,6 +50,8 @@ class MeetingController extends ChangeNotifier {
   final void Function(Object error)? onError;
 
   static const Duration _toggleCooldown = Duration(milliseconds: 300);
+  static const int _autoMuteThreshold = 6;
+  static const int _maxVideoPublishers = 16;
   final AsyncActionGuard _micToggleGuard =
       AsyncActionGuard(cooldown: _toggleCooldown);
   final AsyncActionGuard _cameraToggleGuard =
@@ -76,6 +78,7 @@ class MeetingController extends ChangeNotifier {
   bool _speakerEnabled = true;
   bool _isFrontCamera = true;
   bool _disposed = false;
+  bool _canEndRoom = false;
   int _durationSeconds = 0;
   Set<String> _activeSpeakerIds = const {};
   List<MeetingParticipant> _participants = const [];
@@ -84,6 +87,13 @@ class MeetingController extends ChangeNotifier {
   bool get isConnected => _connected;
   bool get isDisconnected => _disconnected;
   bool get isHost => meeting.creatorUserID == _selfUserID;
+  bool get canEnd => isHost || _canEndRoom;
+
+  void setCanEndRoom(bool value) {
+    if (_canEndRoom == value) return;
+    _canEndRoom = value;
+    _safeNotify();
+  }
   bool get micEnabled => _micEnabled;
   bool get cameraEnabled => _cameraEnabled;
   bool get screenShareEnabled => _screenShareEnabled;
@@ -158,6 +168,12 @@ class MeetingController extends ChangeNotifier {
       if (_disposed || _room != room) {
         await _disposeRoom();
         return;
+      }
+
+      if (room.remoteParticipants.length >= _autoMuteThreshold) {
+        _micEnabled = false;
+        _cameraEnabled = false;
+        onNotice?.call('当前参会人数较多，已默认静音并关闭摄像头');
       }
 
       if (_micEnabled) {
@@ -237,6 +253,20 @@ class MeetingController extends ChangeNotifier {
         if (_disposed || room == null || !_connected) return;
         final prev = _cameraEnabled;
         final next = !prev;
+        if (next) {
+          final activeRemoteVideoCount = room.remoteParticipants.values
+              .where(
+                (p) => p.videoTrackPublications.any(
+                  (pub) =>
+                      !pub.isScreenShare && pub.track != null && !pub.muted,
+                ),
+              )
+              .length;
+          if (activeRemoteVideoCount >= _maxVideoPublishers) {
+            onNotice?.call('当前开启摄像头人数已达上限（$_maxVideoPublishers 人）');
+            return;
+          }
+        }
         _cameraEnabled = next;
         _safeNotify();
         try {

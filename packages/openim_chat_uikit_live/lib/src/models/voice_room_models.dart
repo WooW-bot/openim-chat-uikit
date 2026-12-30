@@ -47,6 +47,7 @@ class VoiceRoomParticipant {
   const VoiceRoomParticipant({
     required this.identity,
     required this.name,
+    this.faceUrl,
     required this.isLocal,
     required this.role,
     required this.micEnabled,
@@ -56,6 +57,7 @@ class VoiceRoomParticipant {
 
   final String identity;
   final String name;
+  final String? faceUrl;
   final bool isLocal;
   final VoiceRoomRole role;
   final bool micEnabled;

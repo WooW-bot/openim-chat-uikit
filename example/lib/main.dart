@@ -206,6 +206,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   StreamSubscription<PlayerState>? _playerStateSub;
   int _voicePlayToken = 0;
   Timer? _callRingTimer;
+  Timer? _liveRoomsTimer;
+  Map<String, Map<String, dynamic>> _liveGroupRooms = const {};
   bool _isCallRinging = false;
   int _tabIndex = 0;
   String? _statusBannerText;
@@ -285,6 +287,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     )
       ..addListener(_syncCallRing)
       ..startListening();
+    unawaited(_refreshLiveGroupRooms());
+    _liveRoomsTimer = Timer.periodic(
+      const Duration(seconds: 10),
+      (_) => unawaited(_refreshLiveGroupRooms()),
+    );
 
     final pending = widget.pendingSession;
     if (pending != null) {
@@ -510,6 +517,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   void dispose() {
     CallFloatingWindow.hide();
     WidgetsBinding.instance.removeObserver(this);
+    _liveRoomsTimer?.cancel();
     _stopCallRinging();
     _callCtrl.removeListener(_syncCallRing);
     _notifier.stop();
@@ -814,14 +822,21 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     final activeRoomNotifier =
         gid.isNotEmpty ? ValueNotifier<Map<String, dynamic>?>(null) : null;
     StreamSubscription<Message>? roomCardSub;
+    Timer? roomPollTimer;
+    var chatClosed = false;
     Future<void> refreshActiveRoom() async {
-      if (gid.isEmpty || activeRoomNotifier == null) return;
+      if (chatClosed || gid.isEmpty || activeRoomNotifier == null) return;
       final list = await _fetchLiveMeetings('', groupID: gid);
+      if (chatClosed) return;
       activeRoomNotifier.value = list.isNotEmpty ? list.first : null;
     }
 
     if (gid.isNotEmpty) {
       unawaited(refreshActiveRoom());
+      roomPollTimer = Timer.periodic(
+        const Duration(seconds: 10),
+        (_) => unawaited(refreshActiveRoom()),
+      );
       roomCardSub = UIKitEventBridge.instance.newMessages.listen((msg) {
         if (msg.groupID != gid || msg.contentType != MessageType.custom) return;
         final raw = msg.customElem?.data;
@@ -918,6 +933,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onMeetingTap: gid.isNotEmpty
                   ? () => _openGroupRoomSheet(
                         groupID: gid,
+                        groupName: title,
                         onRoomChanged: refreshActiveRoom,
                       )
                   : null,
@@ -1079,6 +1095,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           ),
         )
         .then((_) {
+          chatClosed = true;
+          roomPollTimer?.cancel();
           unawaited(_stopVoicePlay());
           roomCardSub?.cancel();
           activeRoomNotifier?.dispose();
@@ -1146,6 +1164,38 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     } catch (_) {}
   }
 
+  Future<void> _refreshLiveGroupRooms() async {
+    if (!mounted || widget.chatToken.isEmpty) return;
+    final list = await _fetchLiveMeetings('');
+    if (!mounted) return;
+    final next = <String, Map<String, dynamic>>{};
+    for (final room in list) {
+      final gid = (room['groupID'] ?? '').toString().trim();
+      if (gid.isEmpty) continue;
+      next.putIfAbsent(gid, () => room);
+    }
+    var changed = next.length != _liveGroupRooms.length;
+    if (!changed) {
+      for (final entry in next.entries) {
+        final prev = _liveGroupRooms[entry.key];
+        if (prev == null ||
+            prev['meetingID'] != entry.value['meetingID'] ||
+            prev['kind'] != entry.value['kind']) {
+          changed = true;
+          break;
+        }
+      }
+    }
+    if (changed) {
+      setState(() => _liveGroupRooms = next);
+    }
+  }
+
+  Future<void> _refreshAndNotify(VoidCallback? callback) async {
+    callback?.call();
+    await _refreshLiveGroupRooms();
+  }
+
   Future<List<Map<String, dynamic>>> _fetchLiveMeetings(
     String kind, {
     String? groupID,
@@ -1189,267 +1239,68 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _showRoomHubSheet({required bool isVoiceRoom}) async {
-    final kind = isVoiceRoom ? 'voice_room' : 'meeting';
-    final hubTitle = isVoiceRoom ? '语音房' : '视频会议';
-    final createLabel = isVoiceRoom ? '发起语音房' : '发起会议';
-    final accentColor =
-        isVoiceRoom ? const Color(0xFF07C160) : const Color(0xFF10AEFF);
-    final nav = Navigator.of(context);
+  static const int _largeGroupMeetingThreshold = 50;
 
-    await showModalBottomSheet<void>(
-      context: context,
-      isScrollControlled: true,
-      backgroundColor: Colors.white,
-      shape: const RoundedRectangleBorder(
-        borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
-      ),
-      builder: (sheetCtx) {
-        Future<List<Map<String, dynamic>>> loadFuture =
-            _fetchLiveMeetings(kind);
-        return StatefulBuilder(
-          builder: (ctx, setSheetState) {
-            return SafeArea(
-              top: false,
-              child: ConstrainedBox(
-                constraints: BoxConstraints(
-                  maxHeight: MediaQuery.sizeOf(ctx).height * 0.68,
-                ),
-                child: Column(
-                  mainAxisSize: MainAxisSize.min,
-                  children: [
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 14, 8, 8),
-                      child: Row(
-                        children: [
-                          Text(
-                            hubTitle,
-                            style: const TextStyle(
-                              fontSize: 17,
-                              fontWeight: FontWeight.w600,
-                            ),
-                          ),
-                          const Spacer(),
-                          IconButton(
-                            tooltip: '刷新',
-                            onPressed: () {
-                              setSheetState(() {
-                                loadFuture = _fetchLiveMeetings(kind);
-                              });
-                            },
-                            icon: const Icon(Icons.refresh_rounded, size: 20),
-                          ),
-                        ],
-                      ),
-                    ),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 0, 16, 12),
-                      child: Row(
-                        children: [
-                          Expanded(
-                            child: ElevatedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(sheetCtx);
-                                if (isVoiceRoom) {
-                                  _promptStartVoiceRoom();
-                                } else {
-                                  _promptStartMeeting();
-                                }
-                              },
-                              style: ElevatedButton.styleFrom(
-                                backgroundColor: accentColor,
-                                foregroundColor: Colors.white,
-                                elevation: 0,
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              icon: const Icon(Icons.add_rounded, size: 18),
-                              label: Text(createLabel),
-                            ),
-                          ),
-                          const SizedBox(width: 10),
-                          Expanded(
-                            child: OutlinedButton.icon(
-                              onPressed: () {
-                                Navigator.pop(sheetCtx);
-                                if (isVoiceRoom) {
-                                  _promptJoinVoiceRoom();
-                                } else {
-                                  _promptJoinMeeting();
-                                }
-                              },
-                              style: OutlinedButton.styleFrom(
-                                padding:
-                                    const EdgeInsets.symmetric(vertical: 11),
-                                shape: RoundedRectangleBorder(
-                                  borderRadius: BorderRadius.circular(8),
-                                ),
-                              ),
-                              icon: const Icon(Icons.dialpad_rounded, size: 17),
-                              label: const Text('输入号加入'),
-                            ),
-                          ),
-                        ],
-                      ),
-                    ),
-                    const Divider(height: 0.5, thickness: 0.5),
-                    Padding(
-                      padding: const EdgeInsets.fromLTRB(16, 10, 16, 4),
-                      child: Align(
-                        alignment: Alignment.centerLeft,
-                        child: Text(
-                          '正在进行的$hubTitle',
-                          style: const TextStyle(
-                            fontSize: 13,
-                            color: Color(0xFF888888),
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                    Flexible(
-                      child: FutureBuilder<List<Map<String, dynamic>>>(
-                        future: loadFuture,
-                        builder: (_, snap) {
-                          if (snap.connectionState == ConnectionState.waiting) {
-                            return const Padding(
-                              padding: EdgeInsets.symmetric(vertical: 32),
-                              child: Center(
-                                child: SizedBox(
-                                  width: 22,
-                                  height: 22,
-                                  child: CircularProgressIndicator(
-                                    strokeWidth: 2,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
-                          final rooms = snap.data ?? const [];
-                          if (rooms.isEmpty) {
-                            return Padding(
-                              padding: const EdgeInsets.symmetric(vertical: 32),
-                              child: Center(
-                                child: Text(
-                                  '当前暂无在线$hubTitle',
-                                  style: const TextStyle(
-                                    color: Color(0xFF999999),
-                                    fontSize: 14,
-                                  ),
-                                ),
-                              ),
-                            );
-                          }
-                          return ListView.separated(
-                            shrinkWrap: true,
-                            padding: const EdgeInsets.fromLTRB(12, 4, 12, 16),
-                            itemCount: rooms.length,
-                            separatorBuilder: (_, __) =>
-                                const Divider(height: 0.5, indent: 56),
-                            itemBuilder: (_, i) {
-                              final item = rooms[i];
-                              final id = (item['meetingID'] ?? '').toString();
-                              final title = (item['title'] ?? hubTitle)
-                                  .toString();
-                              final hasPassword = item['hasPassword'] == true;
-                              return ListTile(
-                                contentPadding: const EdgeInsets.symmetric(
-                                  horizontal: 6,
-                                  vertical: 2,
-                                ),
-                                leading: Container(
-                                  width: 40,
-                                  height: 40,
-                                  decoration: BoxDecoration(
-                                    color: accentColor.withValues(alpha: 0.14),
-                                    borderRadius: BorderRadius.circular(8),
-                                  ),
-                                  child: Icon(
-                                    isVoiceRoom
-                                        ? Icons.spatial_audio_off_rounded
-                                        : Icons.video_call_rounded,
-                                    color: accentColor,
-                                    size: 22,
-                                  ),
-                                ),
-                                title: Row(
-                                  children: [
-                                    Flexible(
-                                      child: Text(
-                                        title,
-                                        maxLines: 1,
-                                        overflow: TextOverflow.ellipsis,
-                                        style: const TextStyle(
-                                          fontSize: 15,
-                                          fontWeight: FontWeight.w500,
-                                        ),
-                                      ),
-                                    ),
-                                    if (hasPassword) ...[
-                                      const SizedBox(width: 4),
-                                      const Icon(
-                                        Icons.lock_outline_rounded,
-                                        size: 14,
-                                        color: Color(0xFF999999),
-                                      ),
-                                    ],
-                                  ],
-                                ),
-                                subtitle: Text(
-                                  '${isVoiceRoom ? '房号' : '会议号'} $id',
-                                  style: const TextStyle(
-                                    fontSize: 12,
-                                    color: Color(0xFF888888),
-                                  ),
-                                ),
-                                trailing: TextButton(
-                                  onPressed: () {
-                                    Navigator.pop(sheetCtx);
-                                    if (isVoiceRoom) {
-                                      _openVoiceRoom(
-                                        nav,
-                                        VoiceRoomInfo.fromDataMap(item),
-                                      );
-                                    } else {
-                                      _openMeetingRoom(
-                                        nav,
-                                        MeetingInfo.fromDataMap(item),
-                                      );
-                                    }
-                                  },
-                                  child: Text(
-                                    '加入',
-                                    style: TextStyle(
-                                      color: accentColor,
-                                      fontWeight: FontWeight.w600,
-                                    ),
-                                  ),
-                                ),
-                              );
-                            },
-                          );
-                        },
-                      ),
-                    ),
-                  ],
-                ),
-              ),
-            );
-          },
-        );
-      },
-    );
+  Future<int> _getGroupMemberCount(String groupID) async {
+    try {
+      final groups = await OpenIM.iMManager.groupManager.getGroupsInfo(
+        groupIDList: [groupID],
+      );
+      if (groups.isEmpty) return 0;
+      return groups.first.memberCount ?? 0;
+    } catch (e) {
+      debugPrint('_getGroupMemberCount failed: $e');
+      return 0;
+    }
   }
 
-  Future<void> _openMeetingSheet() => _showRoomHubSheet(isVoiceRoom: false);
+  Future<bool> _canManageGroupRoom(String groupID) async {
+    const ownerRoleLevel = 100;
+    const adminRoleLevel = 60;
+    try {
+      final members = await OpenIM.iMManager.groupManager.getGroupMembersInfo(
+        groupID: groupID,
+        userIDList: [OpenIM.iMManager.userID],
+      );
+      if (members.isEmpty) return false;
+      final role = members.first.roleLevel ?? 0;
+      return role == ownerRoleLevel || role == adminRoleLevel;
+    } catch (e) {
+      debugPrint('_canManageGroupRoom failed: $e');
+      return false;
+    }
+  }
 
-  Future<void> _openVoiceRoomSheet() => _showRoomHubSheet(isVoiceRoom: true);
+  Future<bool> _confirmReplaceGroupRoom({
+    required String existingLabel,
+    required String nextLabel,
+  }) async {
+    final confirmed = await showDialog<bool>(
+      context: context,
+      builder: (dlgCtx) => AlertDialog(
+        title: Text('当前群正在进行$existingLabel'),
+        content: Text('是否结束当前$existingLabel并开启新的$nextLabel？'),
+        actions: [
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, false),
+            child: const Text('取消'),
+          ),
+          TextButton(
+            onPressed: () => Navigator.pop(dlgCtx, true),
+            child: const Text(
+              '结束并开启',
+              style: TextStyle(color: Color(0xFFFA5151)),
+            ),
+          ),
+        ],
+      ),
+    );
+    return confirmed == true;
+  }
 
   Future<void> _openGroupRoomSheet({
     required String groupID,
+    required String groupName,
     VoidCallback? onRoomChanged,
   }) async {
     final action = await showWeChatActionSheet<String>(
@@ -1459,73 +1310,82 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         WeChatActionSheetItem(label: '发起群视频会议', value: 'meeting'),
       ],
     );
+    if (action == null || !mounted) return;
+
+    final isAdmin = await _canManageGroupRoom(groupID);
+    if (!mounted) return;
+
+    if (action == 'voice_room' && !isAdmin) {
+      showWeChatToast(context, '仅群主或管理员可发起语音房');
+      return;
+    }
+
+    if (action == 'meeting' && !isAdmin) {
+      final memberCount = await _getGroupMemberCount(groupID);
+      if (!mounted) return;
+      if (memberCount > _largeGroupMeetingThreshold) {
+        showWeChatToast(
+          context,
+          '超过 $_largeGroupMeetingThreshold 人的群仅群主或管理员可发起会议',
+        );
+        return;
+      }
+    }
+
+    final existingList = await _fetchLiveMeetings('', groupID: groupID);
+    if (!mounted) return;
+    var forceReplace = false;
+    if (existingList.isNotEmpty) {
+      final existingKind = (existingList.first['kind'] ?? 'meeting').toString();
+      final existingLabel = existingKind == 'voice_room' ? '语音房' : '视频会议';
+      final nextLabel = action == 'voice_room' ? '语音房' : '视频会议';
+      if (!isAdmin) {
+        showWeChatToast(context, '当前群正在进行$existingLabel，请直接加入');
+        return;
+      }
+      final replace = await _confirmReplaceGroupRoom(
+        existingLabel: existingLabel,
+        nextLabel: nextLabel,
+      );
+      if (!replace || !mounted) return;
+      forceReplace = true;
+    }
+
     if (action == 'voice_room') {
-      await _promptStartVoiceRoom(
+      await _startGroupVoiceRoom(
         groupID: groupID,
+        groupName: groupName,
+        forceReplace: forceReplace,
         onRoomChanged: onRoomChanged,
       );
     } else if (action == 'meeting') {
-      await _promptStartMeeting(
+      await _startGroupMeeting(
         groupID: groupID,
+        groupName: groupName,
+        forceReplace: forceReplace,
         onRoomChanged: onRoomChanged,
       );
     }
   }
 
-  Future<void> _sendRoomCardToGroup({
+  Future<void> _startGroupVoiceRoom({
     required String groupID,
-    required Map<String, dynamic> payload,
-    required String title,
-    required bool isVoiceRoom,
-  }) async {
-    try {
-      final prefix = isVoiceRoom ? '语音房' : '会议';
-      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
-        data: jsonEncode(payload),
-        extension: '',
-        description: '[$prefix] $title',
-      );
-      await OpenIM.iMManager.messageManager.sendMessage(
-        message: draft,
-        offlinePushInfo: OfflinePushInfo(
-          title: '$prefix邀请',
-          desc: title,
-        ),
-        groupID: groupID,
-      );
-    } catch (e) {
-      debugPrint('sendRoomCardToGroup failed: $e');
-    }
-  }
-
-  Future<void> _promptStartVoiceRoom({
-    String? groupID,
+    required String groupName,
+    bool forceReplace = false,
     VoidCallback? onRoomChanged,
   }) async {
     final nav = Navigator.of(context);
-    final selfName = OpenIM.iMManager.userInfo.nickname?.trim();
-    final defaultTitle =
-        '${selfName?.isNotEmpty == true ? selfName! : '我'}的语音房';
-    final result = await showDialog<({String first, String second})>(
-      context: context,
-      builder: (_) => _TwoFieldDialog(
-        title: '发起语音房',
-        firstHint: '输入语音房主题',
-        firstInitial: defaultTitle,
-        secondHint: '房间密码（可选）',
-        confirmLabel: '开房',
-      ),
-    );
-    if (result == null || result.first.isEmpty || !mounted) return;
+    final roomTitle = groupName.trim().isNotEmpty ? groupName.trim() : '群语音房';
 
     try {
       final res = await _callMeetingApi(
         path: '/meeting/create',
         body: {
-          'title': result.first,
-          'password': result.second,
+          'title': roomTitle,
+          'password': '',
           'kind': 'voice_room',
-          if (groupID != null && groupID.isNotEmpty) 'groupID': groupID,
+          'groupID': groupID,
+          if (forceReplace) 'forceReplace': true,
         },
       );
       if (!mounted) return;
@@ -1537,20 +1397,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         startTime: res.meeting.startTime,
         status: res.meeting.status,
       );
-      if (groupID != null && groupID.isNotEmpty) {
-        unawaited(_sendRoomCardToGroup(
-          groupID: groupID,
-          payload: room.toCustomPayload(),
-          title: room.title,
-          isVoiceRoom: true,
-        ));
-        onRoomChanged?.call();
-      }
+      onRoomChanged?.call();
+      unawaited(_refreshLiveGroupRooms());
       _openVoiceRoom(
         nav,
         room,
         initialCert: res.cert,
-        onClosed: onRoomChanged,
+        onClosed: () => unawaited(_refreshAndNotify(onRoomChanged)),
       );
     } catch (e) {
       if (!mounted) return;
@@ -1558,121 +1411,39 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _promptJoinVoiceRoom() async {
-    final nav = Navigator.of(context);
-    final result = await showDialog<({String first, String second})>(
-      context: context,
-      builder: (_) => const _TwoFieldDialog(
-        title: '加入语音房',
-        firstHint: '输入 9 位房号',
-        firstKeyboardType: TextInputType.number,
-        secondHint: '房间密码（如有）',
-        confirmLabel: '加入',
-      ),
-    );
-    final roomID = result?.first.replaceAll(' ', '').trim() ?? '';
-    final password = result?.second.trim() ?? '';
-    if (roomID.isEmpty || !mounted) return;
-
-    try {
-      final res = await _callMeetingApi(
-        path: '/meeting/join',
-        body: {'meetingID': roomID, 'password': password},
-      );
-      if (!mounted) return;
-      final room = VoiceRoomInfo(
-        roomID: res.meeting.meetingID,
-        title: res.meeting.title,
-        creatorUserID: res.meeting.creatorUserID,
-        groupID: res.meeting.groupID,
-        startTime: res.meeting.startTime,
-        status: res.meeting.status,
-      );
-      _openVoiceRoom(nav, room, initialCert: res.cert);
-    } catch (e) {
-      if (!mounted) return;
-      showWeChatToast(context, '加入语音房失败: $e');
-    }
-  }
-
-  Future<void> _promptStartMeeting({
-    String? groupID,
+  Future<void> _startGroupMeeting({
+    required String groupID,
+    required String groupName,
+    bool forceReplace = false,
     VoidCallback? onRoomChanged,
   }) async {
     final nav = Navigator.of(context);
-    final selfName = OpenIM.iMManager.userInfo.nickname?.trim();
-    final defaultTitle =
-        '${selfName?.isNotEmpty == true ? selfName! : '我'}的视频会议';
-    final result = await showDialog<({String first, String second})>(
-      context: context,
-      builder: (_) => _TwoFieldDialog(
-        title: '发起会议',
-        firstHint: '输入会议主题',
-        firstInitial: defaultTitle,
-        secondHint: '入会密码（可选）',
-        confirmLabel: '进入会议',
-      ),
-    );
-    if (result == null || result.first.isEmpty || !mounted) return;
+    final meetingTitle =
+        groupName.trim().isNotEmpty ? groupName.trim() : '群视频会议';
 
     try {
       final res = await _callMeetingApi(
         path: '/meeting/create',
         body: {
-          'title': result.first,
-          'password': result.second,
+          'title': meetingTitle,
+          'password': '',
           'kind': 'meeting',
-          if (groupID != null && groupID.isNotEmpty) 'groupID': groupID,
+          'groupID': groupID,
+          if (forceReplace) 'forceReplace': true,
         },
       );
       if (!mounted) return;
-      if (groupID != null && groupID.isNotEmpty) {
-        unawaited(_sendRoomCardToGroup(
-          groupID: groupID,
-          payload: res.meeting.toCustomPayload(),
-          title: res.meeting.title,
-          isVoiceRoom: false,
-        ));
-        onRoomChanged?.call();
-      }
+      onRoomChanged?.call();
+      unawaited(_refreshLiveGroupRooms());
       _openMeetingRoom(
         nav,
         res.meeting,
         initialCert: res.cert,
-        onClosed: onRoomChanged,
+        onClosed: () => unawaited(_refreshAndNotify(onRoomChanged)),
       );
     } catch (e) {
       if (!mounted) return;
       showWeChatToast(context, '发起会议失败: $e');
-    }
-  }
-
-  Future<void> _promptJoinMeeting() async {
-    final nav = Navigator.of(context);
-    final result = await showDialog<({String first, String second})>(
-      context: context,
-      builder: (_) => const _TwoFieldDialog(
-        title: '加入会议',
-        firstHint: '输入 9 位会议号',
-        firstKeyboardType: TextInputType.number,
-        secondHint: '入会密码（如有）',
-        confirmLabel: '加入',
-      ),
-    );
-    final meetingID = result?.first.replaceAll(' ', '').trim() ?? '';
-    final password = result?.second.trim() ?? '';
-    if (meetingID.isEmpty || !mounted) return;
-
-    try {
-      final res = await _callMeetingApi(
-        path: '/meeting/join',
-        body: {'meetingID': meetingID, 'password': password},
-      );
-      if (!mounted) return;
-      _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
-    } catch (e) {
-      if (!mounted) return;
-      showWeChatToast(context, '加入会议失败: $e');
     }
   }
 
@@ -1700,68 +1471,34 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _shareVoiceRoomToChat(VoiceRoomController roomCtrl) async {
-    final conversations = await OpenIM.iMManager.conversationManager
-        .getConversationListSplit(offset: 0, count: 50);
-    if (!mounted) return;
-    final target = await showModalBottomSheet<ConversationInfo>(
-      context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: conversations.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 36),
-                child: Center(child: Text('暂无可分享的会话')),
-              )
-            : ListView.builder(
-                shrinkWrap: true,
-                itemCount: conversations.length,
-                itemBuilder: (_, i) {
-                  final c = conversations[i];
-                  final name = c.showName?.trim().isNotEmpty == true
-                      ? c.showName!
-                      : c.conversationID;
-                  return ListTile(
-                    leading: WeChatAvatar(
-                      url: c.faceURL,
-                      name: name,
-                      size: 36,
-                      radius: 5,
-                      isGroup: c.isGroupChat,
-                    ),
-                    title: Text(name,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () => Navigator.pop(sheetCtx, c),
-                  );
-                },
-              ),
-      ),
-    );
-    if (target == null) return;
+  Future<bool> _isMeetingEndedOnServer(String meetingID) async {
+    final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || widget.chatToken.isEmpty || meetingID.isEmpty) {
+      return false;
+    }
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
     try {
-      final room = roomCtrl.roomInfo;
-      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
-        data: jsonEncode(room.toCustomPayload()),
-        extension: '',
-        description: '[语音房] ${room.title}',
-      );
-      await OpenIM.iMManager.messageManager.sendMessage(
-        message: draft,
-        offlinePushInfo: OfflinePushInfo(
-          title: '语音房邀请',
-          desc: room.title,
-        ),
-        userID: target.isSingleChat ? target.userID : null,
-        groupID: target.isGroupChat ? target.groupID : null,
-      );
-      if (!mounted) return;
-      showWeChatToast(
-        context,
-        '已发送语音房邀请',
-        icon: Icons.check_circle_outline_rounded,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      showWeChatToast(context, '发送失败: $e');
+      final req = await client
+          .postUrl(Uri.parse('$base/meeting/info'))
+          .timeout(const Duration(seconds: 6));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write(jsonEncode({'meetingID': meetingID}));
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      final text = await resp
+          .transform(utf8.decoder)
+          .join()
+          .timeout(const Duration(seconds: 6));
+      final json = jsonDecode(text) as Map<String, dynamic>;
+      if (json['errCode'] != 0) return false;
+      final data = json['data'];
+      return data is Map && data['status'] == 'ended';
+    } catch (_) {
+      return false;
+    } finally {
+      client.close();
     }
   }
 
@@ -1771,6 +1508,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     CallCertificate? initialCert,
     VoidCallback? onClosed,
   }) {
+    if (_callCtrl.isBusy) {
+      showWeChatToast(context, '当前正在通话中，请先结束通话');
+      return;
+    }
     final ctrl = VoiceRoomController(
       roomInfo: room,
       fetchCertificate: (roomID, userID) async {
@@ -1809,90 +1550,46 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         showWeChatToast(context, '加入语音房失败: $e');
       },
     );
-    nav
-        .push<bool>(
-          MaterialPageRoute(
-            builder: (_) => VoiceRoomPage(
-              controller: ctrl,
-              onShareRoom: _shareVoiceRoomToChat,
-            ),
-          ),
-        )
-        .then((endRoom) async {
+    late final MaterialPageRoute<bool> route;
+    var roomClosed = false;
+    Timer? statusTimer;
+    route = MaterialPageRoute<bool>(
+      builder: (_) => VoiceRoomPage(controller: ctrl),
+    );
+    statusTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (roomClosed || !ctrl.isConnected) return;
+      final ended = await _isMeetingEndedOnServer(room.roomID);
+      if (!ended || roomClosed) return;
+      roomClosed = true;
+      statusTimer?.cancel();
+      if (mounted) {
+        showWeChatToast(context, '该语音房已结束');
+      }
+      unawaited(ctrl.leave());
+      if (route.isActive) {
+        nav.removeRoute(route);
+      }
+    });
+    final gid = room.groupID ?? '';
+    if (gid.isNotEmpty) {
+      unawaited(_canManageGroupRoom(gid).then((isAdmin) {
+        if (!roomClosed && isAdmin) {
+          ctrl.setCanEndRoom(true);
+        }
+      }));
+    }
+    nav.push<bool>(route).then((endRoom) async {
+      roomClosed = true;
+      statusTimer?.cancel();
       if (!_isOnLoginPage &&
           !_handlingInvalidSession &&
           endRoom == true &&
-          room.creatorUserID == OpenIM.iMManager.userID) {
+          ctrl.canEnd) {
         await _endMeetingOnServer(room.roomID);
       }
       ctrl.dispose();
       onClosed?.call();
     });
-  }
-
-  Future<void> _shareMeetingToChat(MeetingController meetingCtrl) async {
-    final conversations = await OpenIM.iMManager.conversationManager
-        .getConversationListSplit(offset: 0, count: 50);
-    if (!mounted) return;
-    final target = await showModalBottomSheet<ConversationInfo>(
-      context: context,
-      builder: (sheetCtx) => SafeArea(
-        child: conversations.isEmpty
-            ? const Padding(
-                padding: EdgeInsets.symmetric(vertical: 36),
-                child: Center(child: Text('暂无可分享的会话')),
-              )
-            : ListView.builder(
-                shrinkWrap: true,
-                itemCount: conversations.length,
-                itemBuilder: (_, i) {
-                  final c = conversations[i];
-                  final name = c.showName?.trim().isNotEmpty == true
-                      ? c.showName!
-                      : c.conversationID;
-                  return ListTile(
-                    leading: WeChatAvatar(
-                      url: c.faceURL,
-                      name: name,
-                      size: 36,
-                      radius: 5,
-                      isGroup: c.isGroupChat,
-                    ),
-                    title: Text(name,
-                        maxLines: 1, overflow: TextOverflow.ellipsis),
-                    onTap: () => Navigator.pop(sheetCtx, c),
-                  );
-                },
-              ),
-      ),
-    );
-    if (target == null) return;
-    try {
-      final meeting = meetingCtrl.meeting;
-      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
-        data: jsonEncode(meeting.toCustomPayload()),
-        extension: '',
-        description: '[会议] ${meeting.title}',
-      );
-      await OpenIM.iMManager.messageManager.sendMessage(
-        message: draft,
-        offlinePushInfo: OfflinePushInfo(
-          title: '会议邀请',
-          desc: meeting.title,
-        ),
-        userID: target.isSingleChat ? target.userID : null,
-        groupID: target.isGroupChat ? target.groupID : null,
-      );
-      if (!mounted) return;
-      showWeChatToast(
-        context,
-        '已发送会议邀请',
-        icon: Icons.check_circle_outline_rounded,
-      );
-    } catch (e) {
-      if (!mounted) return;
-      showWeChatToast(context, '发送失败: $e');
-    }
   }
 
   Future<String?> _promptMeetingPasswordDialog() async {
@@ -1931,6 +1628,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     CallCertificate? initialCert,
     VoidCallback? onClosed,
   }) {
+    if (_callCtrl.isBusy) {
+      showWeChatToast(context, '当前正在通话中，请先结束通话');
+      return;
+    }
     final ctrl = MeetingController(
       meeting: meeting,
       fetchCertificate: (roomID, userID) async {
@@ -1969,20 +1670,41 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         showWeChatToast(context, '加入会议失败: $e');
       },
     );
-    nav
-        .push<bool>(
-          MaterialPageRoute(
-            builder: (_) => MeetingRoomPage(
-              controller: ctrl,
-              onShareMeeting: _shareMeetingToChat,
-            ),
-          ),
-        )
-        .then((endMeeting) async {
+    late final MaterialPageRoute<bool> route;
+    var roomClosed = false;
+    Timer? statusTimer;
+    route = MaterialPageRoute<bool>(
+      builder: (_) => MeetingRoomPage(controller: ctrl),
+    );
+    statusTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
+      if (roomClosed || !ctrl.isConnected) return;
+      final ended = await _isMeetingEndedOnServer(meeting.meetingID);
+      if (!ended || roomClosed) return;
+      roomClosed = true;
+      statusTimer?.cancel();
+      if (mounted) {
+        showWeChatToast(context, '该会议已结束');
+      }
+      unawaited(ctrl.leave());
+      if (route.isActive) {
+        nav.removeRoute(route);
+      }
+    });
+    final gid = meeting.groupID ?? '';
+    if (gid.isNotEmpty) {
+      unawaited(_canManageGroupRoom(gid).then((isAdmin) {
+        if (!roomClosed && isAdmin) {
+          ctrl.setCanEndRoom(true);
+        }
+      }));
+    }
+    nav.push<bool>(route).then((endMeeting) async {
+      roomClosed = true;
+      statusTimer?.cancel();
       if (!_isOnLoginPage &&
           !_handlingInvalidSession &&
           endMeeting == true &&
-          meeting.creatorUserID == OpenIM.iMManager.userID) {
+          ctrl.canEnd) {
         await _endMeetingOnServer(meeting.meetingID);
       }
       ctrl.dispose();
@@ -2070,15 +1792,15 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
 
   Future<void> _openJoinGroupDialog() async {
     final nav = Navigator.of(context);
-    final result = await showDialog<({String first, String second})>(
+    final result = await showDialog<String>(
       context: context,
-      builder: (_) => const _TwoFieldDialog(
+      builder: (_) => const _SingleFieldDialog(
         title: '添加群聊',
-        firstHint: '输入群ID',
+        hintText: '输入群ID',
         confirmLabel: '查找',
       ),
     );
-    final groupID = result?.first ?? '';
+    final groupID = result ?? '';
     if (groupID.isEmpty || !mounted) return;
     nav.push(
       MaterialPageRoute(
@@ -2119,6 +1841,27 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             statusBannerText: _statusBannerText,
             statusBannerIsError: _statusBannerIsError,
             autoLoad: widget.pendingSession == null,
+            liveGroupRooms: _liveGroupRooms.map(
+              (k, v) => MapEntry(k, (v['kind'] ?? 'meeting').toString()),
+            ),
+            onTapLiveGroupRoom: (info, kind) {
+              final gid = info.groupID ?? '';
+              final room = _liveGroupRooms[gid];
+              if (room == null) return;
+              if (kind == 'voice_room') {
+                _openVoiceRoom(
+                  Navigator.of(context),
+                  VoiceRoomInfo.fromDataMap(room),
+                  onClosed: () => unawaited(_refreshLiveGroupRooms()),
+                );
+              } else {
+                _openMeetingRoom(
+                  Navigator.of(context),
+                  MeetingInfo.fromDataMap(room),
+                  onClosed: () => unawaited(_refreshLiveGroupRooms()),
+                );
+              }
+            },
             onTapConversation: _openChat,
             onCreateGroupTap: () {
               Navigator.of(context).push(
@@ -2139,8 +1882,6 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               );
             },
             onAddGroupTap: _openJoinGroupDialog,
-            onMeetingTap: _openMeetingSheet,
-            onVoiceRoomTap: _openVoiceRoomSheet,
             onScanTap: () {
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
@@ -2219,7 +1960,6 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                       );
                     },
                     onAddGroupTap: _openJoinGroupDialog,
-                    onMeetingTap: _openMeetingSheet,
                     onScanTap: () {
                       ScaffoldMessenger.of(methodCtx)
                         ..hideCurrentSnackBar()
@@ -2469,36 +2209,27 @@ class _WeChatTabIcon extends StatelessWidget {
   }
 }
 
-class _TwoFieldDialog extends StatefulWidget {
-  const _TwoFieldDialog({
+class _SingleFieldDialog extends StatefulWidget {
+  const _SingleFieldDialog({
     required this.title,
-    required this.firstHint,
-    this.firstInitial = '',
-    this.firstKeyboardType,
-    this.secondHint,
+    required this.hintText,
     required this.confirmLabel,
   });
 
   final String title;
-  final String firstHint;
-  final String firstInitial;
-  final TextInputType? firstKeyboardType;
-  final String? secondHint;
+  final String hintText;
   final String confirmLabel;
 
   @override
-  State<_TwoFieldDialog> createState() => _TwoFieldDialogState();
+  State<_SingleFieldDialog> createState() => _SingleFieldDialogState();
 }
 
-class _TwoFieldDialogState extends State<_TwoFieldDialog> {
-  late final TextEditingController _firstCtrl =
-      TextEditingController(text: widget.firstInitial);
-  late final TextEditingController _secondCtrl = TextEditingController();
+class _SingleFieldDialogState extends State<_SingleFieldDialog> {
+  final TextEditingController _ctrl = TextEditingController();
 
   @override
   void dispose() {
-    _firstCtrl.dispose();
-    _secondCtrl.dispose();
+    _ctrl.dispose();
     super.dispose();
   }
 
@@ -2545,22 +2276,12 @@ class _TwoFieldDialogState extends State<_TwoFieldDialog> {
                   ),
                   const SizedBox(height: 16),
                   TextField(
-                    controller: _firstCtrl,
+                    controller: _ctrl,
                     autofocus: true,
-                    keyboardType: widget.firstKeyboardType,
                     style:
                         TextStyle(fontSize: 15, color: theme.primaryTextColor),
-                    decoration: fieldDecoration(widget.firstHint),
+                    decoration: fieldDecoration(widget.hintText),
                   ),
-                  if (widget.secondHint != null) ...[
-                    const SizedBox(height: 10),
-                    TextField(
-                      controller: _secondCtrl,
-                      style: TextStyle(
-                          fontSize: 15, color: theme.primaryTextColor),
-                      decoration: fieldDecoration(widget.secondHint!),
-                    ),
-                  ],
                 ],
               ),
             ),
@@ -2590,10 +2311,7 @@ class _TwoFieldDialogState extends State<_TwoFieldDialog> {
                   ),
                   Expanded(
                     child: InkWell(
-                      onTap: () => Navigator.pop(context, (
-                        first: _firstCtrl.text.trim(),
-                        second: _secondCtrl.text.trim(),
-                      )),
+                      onTap: () => Navigator.pop(context, _ctrl.text.trim()),
                       child: Center(
                         child: Text(
                           widget.confirmLabel,

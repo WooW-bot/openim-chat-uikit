@@ -53,7 +53,7 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
   Future<void> _leaveAndPop() async {
     if (_popped) return;
     var endMeeting = false;
-    if (widget.controller.isHost && widget.controller.isConnected) {
+    if (widget.controller.canEnd && widget.controller.isConnected) {
       final choice = await showWeChatActionSheet<bool>(
         context: context,
         title: '离开会议后可选择仅自己离开或结束全员会议',
@@ -159,6 +159,9 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
     );
   }
 
+  static const int _tilesPerPage = 9;
+  int _currentPage = 0;
+
   @override
   Widget build(BuildContext context) {
     return AnnotatedRegion<SystemUiOverlayStyle>(
@@ -176,7 +179,12 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
             builder: (context, _) {
               final c = widget.controller;
               final members = c.participants;
-              final crossAxisCount = members.length <= 1 ? 1 : 2;
+              final pageCount = members.isEmpty
+                  ? 0
+                  : ((members.length - 1) ~/ _tilesPerPage) + 1;
+              final safePage = pageCount == 0
+                  ? 0
+                  : _currentPage.clamp(0, pageCount - 1);
 
               return Column(
                 children: [
@@ -281,19 +289,69 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
                               ),
                             ),
                           )
-                        : GridView.builder(
-                            padding: const EdgeInsets.all(8),
-                            gridDelegate:
-                                SliverGridDelegateWithFixedCrossAxisCount(
-                              crossAxisCount: crossAxisCount,
-                              mainAxisSpacing: 8,
-                              crossAxisSpacing: 8,
-                              childAspectRatio:
-                                  members.length <= 1 ? 0.72 : 0.78,
-                            ),
-                            itemCount: members.length,
-                            itemBuilder: (_, i) =>
-                                _ParticipantTile(participant: members[i]),
+                        : Column(
+                            children: [
+                              Expanded(
+                                child: PageView.builder(
+                                  itemCount: pageCount,
+                                  onPageChanged: (page) {
+                                    if (page != _currentPage) {
+                                      setState(() => _currentPage = page);
+                                    }
+                                  },
+                                  itemBuilder: (_, pageIndex) {
+                                    final start = pageIndex * _tilesPerPage;
+                                    final end = (start + _tilesPerPage)
+                                        .clamp(0, members.length);
+                                    final slice = members.sublist(start, end);
+                                    final cols = slice.length <= 1
+                                        ? 1
+                                        : (slice.length <= 4 ? 2 : 3);
+                                    final aspect = slice.length <= 1
+                                        ? 0.72
+                                        : (slice.length <= 4 ? 0.78 : 0.75);
+                                    return GridView.builder(
+                                      padding: const EdgeInsets.all(8),
+                                      gridDelegate:
+                                          SliverGridDelegateWithFixedCrossAxisCount(
+                                        crossAxisCount: cols,
+                                        mainAxisSpacing: 8,
+                                        crossAxisSpacing: 8,
+                                        childAspectRatio: aspect,
+                                      ),
+                                      itemCount: slice.length,
+                                      itemBuilder: (_, i) => _ParticipantTile(
+                                        participant: slice[i],
+                                      ),
+                                    );
+                                  },
+                                ),
+                              ),
+                              if (pageCount > 1)
+                                Padding(
+                                  padding: const EdgeInsets.only(bottom: 4),
+                                  child: Row(
+                                    mainAxisAlignment: MainAxisAlignment.center,
+                                    children: [
+                                      for (var i = 0; i < pageCount; i++)
+                                        Container(
+                                          width: i == safePage ? 14 : 6,
+                                          height: 6,
+                                          margin: const EdgeInsets.symmetric(
+                                            horizontal: 3,
+                                          ),
+                                          decoration: BoxDecoration(
+                                            color: i == safePage
+                                                ? Colors.white
+                                                : Colors.white30,
+                                            borderRadius:
+                                                BorderRadius.circular(3),
+                                          ),
+                                        ),
+                                    ],
+                                  ),
+                                ),
+                            ],
                           ),
                   ),
                   Padding(

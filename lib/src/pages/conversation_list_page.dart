@@ -29,6 +29,8 @@ class ConversationListPage extends StatefulWidget {
     this.statusBannerText,
     this.statusBannerIsError = true,
     this.autoLoad = true,
+    this.liveGroupRooms = const {},
+    this.onTapLiveGroupRoom,
     this.emptyBuilder,
   });
 
@@ -52,6 +54,10 @@ class ConversationListPage extends StatefulWidget {
   final bool statusBannerIsError;
   /// Whether to trigger [controller.load] automatically in `initState`.
   final bool autoLoad;
+  /// Map of `groupID` to active room kind (`'voice_room'` or `'meeting'`).
+  final Map<String, String> liveGroupRooms;
+  /// Invoked when the user taps the quick-join pill on a group row.
+  final void Function(ConversationInfo info, String kind)? onTapLiveGroupRoom;
   final WidgetBuilder? emptyBuilder;
 
   @override
@@ -419,11 +425,25 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     itemBuilder: (context, index) {
                       final item = items[index];
                       final isOpen = _openSwipeId == item.conversationID;
+                      final liveKind = item.isGroupChat && item.groupID != null
+                          ? widget.liveGroupRooms[item.groupID!]
+                          : null;
                       return _SwipeableConversationTile(
                         key: ValueKey(item.conversationID),
                         info: item,
                         theme: theme,
                         isOpen: isOpen,
+                        liveRoomKind: liveKind,
+                        onTapLiveRoom: liveKind != null &&
+                                widget.onTapLiveGroupRoom != null
+                            ? () {
+                                if (_openSwipeId != null) {
+                                  setState(() => _openSwipeId = null);
+                                  return;
+                                }
+                                widget.onTapLiveGroupRoom!(item, liveKind);
+                              }
+                            : null,
                         onOpenChanged: (open) {
                           setState(() {
                             _openSwipeId = open ? item.conversationID : null;
@@ -540,6 +560,8 @@ class _SwipeableConversationTile extends StatefulWidget {
     required this.onTogglePin,
     required this.onMarkRead,
     required this.onDelete,
+    this.liveRoomKind,
+    this.onTapLiveRoom,
   });
 
   final ConversationInfo info;
@@ -550,6 +572,8 @@ class _SwipeableConversationTile extends StatefulWidget {
   final VoidCallback onTogglePin;
   final VoidCallback onMarkRead;
   final VoidCallback onDelete;
+  final String? liveRoomKind;
+  final VoidCallback? onTapLiveRoom;
 
   @override
   State<_SwipeableConversationTile> createState() =>
@@ -640,6 +664,8 @@ class _SwipeableConversationTileState
                 info: info,
                 theme: widget.theme,
                 onTap: widget.onTap,
+                liveRoomKind: widget.liveRoomKind,
+                onTapLiveRoom: widget.onTapLiveRoom,
               ),
             ),
           ),
@@ -679,11 +705,15 @@ class _ConversationTile extends StatelessWidget {
     required this.info,
     required this.theme,
     this.onTap,
+    this.liveRoomKind,
+    this.onTapLiveRoom,
   });
 
   final ConversationInfo info;
   final ChatThemeData theme;
   final VoidCallback? onTap;
+  final String? liveRoomKind;
+  final VoidCallback? onTapLiveRoom;
 
   @override
   Widget build(BuildContext context) {
@@ -781,6 +811,13 @@ class _ConversationTile extends StatelessWidget {
                                     ),
                                   ),
                                 ),
+                                if (liveRoomKind != null) ...[
+                                  const SizedBox(width: 6),
+                                  _LiveGroupRoomBadge(
+                                    kind: liveRoomKind!,
+                                    onTap: onTapLiveRoom,
+                                  ),
+                                ],
                               ],
                             ),
                           ),
@@ -880,6 +917,54 @@ class _ConversationTile extends StatelessWidget {
               ],
             ),
           ),
+        ),
+      ),
+    );
+  }
+}
+
+class _LiveGroupRoomBadge extends StatelessWidget {
+  const _LiveGroupRoomBadge({
+    required this.kind,
+    this.onTap,
+  });
+
+  final String kind;
+  final VoidCallback? onTap;
+
+  @override
+  Widget build(BuildContext context) {
+    final isVoice = kind == 'voice_room';
+    final color = isVoice ? const Color(0xFF07C160) : const Color(0xFF10AEFF);
+    return GestureDetector(
+      onTap: onTap,
+      behavior: HitTestBehavior.opaque,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 6, vertical: 2),
+        decoration: BoxDecoration(
+          color: color.withValues(alpha: 0.14),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Row(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Icon(
+              isVoice
+                  ? Icons.spatial_audio_off_rounded
+                  : Icons.videocam_rounded,
+              size: 12,
+              color: color,
+            ),
+            const SizedBox(width: 3),
+            Text(
+              isVoice ? '语音房' : '会议中',
+              style: TextStyle(
+                color: color,
+                fontSize: 10.5,
+                fontWeight: FontWeight.w600,
+              ),
+            ),
+          ],
         ),
       ),
     );
