@@ -396,18 +396,18 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     if (_isCallRinging || !mounted) return;
     _isCallRinging = true;
     unawaited(_stopVoicePlay());
-    unawaited(_ringOnceWithVibrate(vibrate: vibrate));
-    _callRingTimer?.cancel();
-    _callRingTimer = Timer.periodic(
-      Duration(milliseconds: vibrate ? 2200 : 2800),
-      (_) {
+    unawaited(_startLoopingLiveRing());
+    if (vibrate) {
+      unawaited(HapticFeedback.heavyImpact());
+      _callRingTimer?.cancel();
+      _callRingTimer = Timer.periodic(const Duration(milliseconds: 2200), (_) {
         if (!_isCallRinging || !mounted) {
           _stopCallRinging();
           return;
         }
-        unawaited(_ringOnceWithVibrate(vibrate: vibrate));
-      },
-    );
+        unawaited(HapticFeedback.heavyImpact());
+      });
+    }
   }
 
   void _stopCallRinging() {
@@ -415,17 +415,16 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     _isCallRinging = false;
     _callRingTimer?.cancel();
     _callRingTimer = null;
+    unawaited(_ringPlayer.setLoopMode(LoopMode.off).catchError((_) {}));
     unawaited(_ringPlayer.stop().catchError((_) {}));
   }
 
-  Future<void> _ringOnceWithVibrate({required bool vibrate}) async {
+  Future<void> _startLoopingLiveRing() async {
     try {
-      await _ringPlayer.setAsset('assets/audio/message_ring.wav');
+      await _ringPlayer.setAsset('assets/audio/live_ring.wav');
+      await _ringPlayer.setLoopMode(LoopMode.one);
       await _ringPlayer.seek(Duration.zero);
       await _ringPlayer.play();
-      if (vibrate) {
-        await HapticFeedback.heavyImpact();
-      }
     } catch (e) {
       debugPrint('call ring failed: $e');
     }
@@ -434,6 +433,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   Future<void> _playMessageRing() async {
     if (_callCtrl.isBusy) return;
     try {
+      await _ringPlayer.setLoopMode(LoopMode.off);
       await _ringPlayer.setAsset('assets/audio/message_ring.wav');
       await _ringPlayer.seek(Duration.zero);
       await _ringPlayer.play();
