@@ -4,6 +4,7 @@ import 'package:flutter/services.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 
 import '../event_bridge.dart';
+import 'message_formatter.dart';
 
 /// Lightweight foreground message notification handler (zero extra dependencies).
 ///
@@ -43,6 +44,7 @@ class UIKitNotificationHandler {
 
     final type = msg.contentType ?? 0;
     if (type == MessageType.typing) return;
+    if (MessageFormatter.parseGroupLiveSignal(msg) != null) return;
     if (type >= MessageType.notificationBegin &&
         type != MessageType.oaNotification) {
       return;

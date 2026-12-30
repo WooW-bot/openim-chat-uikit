@@ -30,6 +30,7 @@ export 'src/pages/user_profile_page.dart';
 export 'src/theme/chat_theme.dart';
 export 'src/utils/async_action_guard.dart';
 export 'src/utils/image_path_resolver.dart';
+export 'src/utils/message_formatter.dart';
 export 'src/utils/notification_handler.dart';
 export 'src/widgets/chat_input_bar.dart';
 export 'src/widgets/message_bubble.dart';

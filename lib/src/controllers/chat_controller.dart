@@ -22,6 +22,7 @@ class ChatController extends ChangeNotifier {
   }) : selfUserID = selfUserID ?? OpenIM.iMManager.userID {
     if (eventBridge != null) {
       _newMsgSub = eventBridge.newMessages.listen((msg) {
+        if (MessageFormatter.parseGroupLiveSignal(msg) != null) return;
         if (_belongsToThisConversation(msg)) onRecvNewMessage(msg);
       });
       _revokedSub = eventBridge.revokedMessages.listen((info) {

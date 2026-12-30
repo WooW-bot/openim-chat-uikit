@@ -207,6 +207,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   int _voicePlayToken = 0;
   Timer? _callRingTimer;
   Timer? _liveRoomsTimer;
+  StreamSubscription<Message>? _liveSignalSub;
   Map<String, Map<String, dynamic>> _liveGroupRooms = const {};
   bool _isCallRinging = false;
   int _tabIndex = 0;
@@ -288,8 +289,29 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       ..addListener(_syncCallRing)
       ..startListening();
     unawaited(_refreshLiveGroupRooms());
+    _liveSignalSub = UIKitEventBridge.instance.newMessages.listen((msg) {
+      final signal = MessageFormatter.parseGroupLiveSignal(msg);
+      if (signal == null || !mounted) return;
+      final next = Map<String, Map<String, dynamic>>.from(_liveGroupRooms);
+      if (signal.status == 'ongoing') {
+        next[signal.groupID] = {
+          'meetingID': signal.meetingID,
+          'groupID': signal.groupID,
+          'title': signal.title,
+          'kind': signal.kind,
+          'status': 'ongoing',
+        };
+        setState(() => _liveGroupRooms = next);
+      } else if (signal.status == 'ended') {
+        final cur = next[signal.groupID];
+        if (cur != null && cur['meetingID'] == signal.meetingID) {
+          next.remove(signal.groupID);
+          setState(() => _liveGroupRooms = next);
+        }
+      }
+    });
     _liveRoomsTimer = Timer.periodic(
-      const Duration(seconds: 10),
+      const Duration(seconds: 60),
       (_) => unawaited(_refreshLiveGroupRooms()),
     );
 
@@ -518,6 +540,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     CallFloatingWindow.hide();
     WidgetsBinding.instance.removeObserver(this);
     _liveRoomsTimer?.cancel();
+    _liveSignalSub?.cancel();
     _stopCallRinging();
     _callCtrl.removeListener(_syncCallRing);
     _notifier.stop();
@@ -834,10 +857,28 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     if (gid.isNotEmpty) {
       unawaited(refreshActiveRoom());
       roomPollTimer = Timer.periodic(
-        const Duration(seconds: 10),
+        const Duration(seconds: 60),
         (_) => unawaited(refreshActiveRoom()),
       );
       roomCardSub = UIKitEventBridge.instance.newMessages.listen((msg) {
+        final signal = MessageFormatter.parseGroupLiveSignal(msg);
+        if (signal != null && signal.groupID == gid && !chatClosed) {
+          if (signal.status == 'ongoing') {
+            activeRoomNotifier?.value = {
+              'meetingID': signal.meetingID,
+              'groupID': signal.groupID,
+              'title': signal.title,
+              'kind': signal.kind,
+              'status': 'ongoing',
+            };
+          } else if (signal.status == 'ended') {
+            final cur = activeRoomNotifier?.value;
+            if (cur != null && cur['meetingID'] == signal.meetingID) {
+              activeRoomNotifier?.value = null;
+            }
+          }
+          return;
+        }
         if (msg.groupID != gid || msg.contentType != MessageType.custom) return;
         final raw = msg.customElem?.data;
         if (raw == null || raw.isEmpty) return;
@@ -1553,15 +1594,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     late final MaterialPageRoute<bool> route;
     var roomClosed = false;
     Timer? statusTimer;
-    route = MaterialPageRoute<bool>(
-      builder: (_) => VoiceRoomPage(controller: ctrl),
-    );
-    statusTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-      if (roomClosed || !ctrl.isConnected) return;
-      final ended = await _isMeetingEndedOnServer(room.roomID);
-      if (!ended || roomClosed) return;
+    StreamSubscription<Message>? endedSub;
+    void closeByRemote() {
+      if (roomClosed) return;
       roomClosed = true;
       statusTimer?.cancel();
+      endedSub?.cancel();
       if (mounted) {
         showWeChatToast(context, '该语音房已结束');
       }
@@ -1569,6 +1607,23 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       if (route.isActive) {
         nav.removeRoute(route);
       }
+    }
+
+    route = MaterialPageRoute<bool>(
+      builder: (_) => VoiceRoomPage(controller: ctrl),
+    );
+    endedSub = UIKitEventBridge.instance.newMessages.listen((msg) {
+      final signal = MessageFormatter.parseGroupLiveSignal(msg);
+      if (signal != null &&
+          signal.meetingID == room.roomID &&
+          signal.status == 'ended') {
+        closeByRemote();
+      }
+    });
+    statusTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+      if (roomClosed || !ctrl.isConnected) return;
+      final ended = await _isMeetingEndedOnServer(room.roomID);
+      if (ended) closeByRemote();
     });
     final gid = room.groupID ?? '';
     if (gid.isNotEmpty) {
@@ -1581,6 +1636,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     nav.push<bool>(route).then((endRoom) async {
       roomClosed = true;
       statusTimer?.cancel();
+      endedSub?.cancel();
       if (!_isOnLoginPage &&
           !_handlingInvalidSession &&
           endRoom == true &&
@@ -1673,15 +1729,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     late final MaterialPageRoute<bool> route;
     var roomClosed = false;
     Timer? statusTimer;
-    route = MaterialPageRoute<bool>(
-      builder: (_) => MeetingRoomPage(controller: ctrl),
-    );
-    statusTimer = Timer.periodic(const Duration(seconds: 5), (_) async {
-      if (roomClosed || !ctrl.isConnected) return;
-      final ended = await _isMeetingEndedOnServer(meeting.meetingID);
-      if (!ended || roomClosed) return;
+    StreamSubscription<Message>? endedSub;
+    void closeByRemote() {
+      if (roomClosed) return;
       roomClosed = true;
       statusTimer?.cancel();
+      endedSub?.cancel();
       if (mounted) {
         showWeChatToast(context, '该会议已结束');
       }
@@ -1689,6 +1742,23 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       if (route.isActive) {
         nav.removeRoute(route);
       }
+    }
+
+    route = MaterialPageRoute<bool>(
+      builder: (_) => MeetingRoomPage(controller: ctrl),
+    );
+    endedSub = UIKitEventBridge.instance.newMessages.listen((msg) {
+      final signal = MessageFormatter.parseGroupLiveSignal(msg);
+      if (signal != null &&
+          signal.meetingID == meeting.meetingID &&
+          signal.status == 'ended') {
+        closeByRemote();
+      }
+    });
+    statusTimer = Timer.periodic(const Duration(seconds: 60), (_) async {
+      if (roomClosed || !ctrl.isConnected) return;
+      final ended = await _isMeetingEndedOnServer(meeting.meetingID);
+      if (ended) closeByRemote();
     });
     final gid = meeting.groupID ?? '';
     if (gid.isNotEmpty) {
@@ -1701,6 +1771,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     nav.push<bool>(route).then((endMeeting) async {
       roomClosed = true;
       statusTimer?.cancel();
+      endedSub?.cancel();
       if (!_isOnLoginPage &&
           !_handlingInvalidSession &&
           endMeeting == true &&

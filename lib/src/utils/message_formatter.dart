@@ -455,6 +455,41 @@ class MessageFormatter {
     }
   }
 
+  /// Custom message type for silent online-only group live state signals.
+  static const int groupLiveSignalCustomType = 904;
+
+  /// Parses an online-only group live state change signal (`customType == 904`).
+  static ({
+    String groupID,
+    String meetingID,
+    String title,
+    String kind,
+    String status,
+  })? parseGroupLiveSignal(Message msg) {
+    if (msg.contentType != MessageType.custom) return null;
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['customType'] != groupLiveSignalCustomType) return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final groupID = (data['groupID'] ?? '').toString().trim();
+      final meetingID = (data['meetingID'] ?? '').toString().trim();
+      if (groupID.isEmpty || meetingID.isEmpty) return null;
+      return (
+        groupID: groupID,
+        meetingID: meetingID,
+        title: (data['title'] ?? '').toString(),
+        kind: (data['kind'] ?? 'meeting').toString(),
+        status: (data['status'] ?? '').toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Parses an OpenIM call-history custom message (`customType == 901`).
   static ({String state, String type, int duration})? parseCallMessage(
     Message msg,
