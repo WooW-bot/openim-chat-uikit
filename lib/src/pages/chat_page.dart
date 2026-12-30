@@ -59,6 +59,7 @@ class ChatPage extends StatefulWidget {
     this.onSaveImage,
     this.onMessageLongPress,
     this.customMessageBuilder,
+    this.topBanner,
   });
 
   final ChatController controller;
@@ -112,6 +113,9 @@ class ChatPage extends StatefulWidget {
   final ValueChanged<Message>? onMessageLongPress;
   final Widget? Function(BuildContext context, Message message, bool isSelf)?
       customMessageBuilder;
+  /// Optional banner widget rendered directly below the app bar (e.g. active
+  /// group voice room / video meeting indicator).
+  final Widget? topBanner;
 
   @override
   State<ChatPage> createState() => _ChatPageState();
@@ -690,6 +694,7 @@ class _ChatPageState extends State<ChatPage> {
               );
             },
           ),
+          if (widget.topBanner != null) widget.topBanner!,
           Expanded(
             child: Stack(
               children: [
