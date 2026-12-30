@@ -286,6 +286,22 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 : userID);
         return (name: name, avatar: match?.faceURL);
       },
+      onBusyLine: (_) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            const SnackBar(content: Text('对方忙线中，请稍后再拨')),
+          );
+      },
+      onOtherDeviceHandled: (accepted) {
+        if (!mounted) return;
+        ScaffoldMessenger.of(context)
+          ..hideCurrentSnackBar()
+          ..showSnackBar(
+            SnackBar(content: Text(accepted ? '已在其他设备接听' : '已在其他设备拒绝')),
+          );
+      },
       onError: (err) {
         if (!mounted) return;
         ScaffoldMessenger.of(context).showSnackBar(
@@ -336,20 +352,28 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   }) {
     final peerID = info.userID;
     if (peerID == null || peerID.isEmpty) return;
+    if (_callCtrl.isBusy) {
+      ScaffoldMessenger.of(context)
+        ..hideCurrentSnackBar()
+        ..showSnackBar(
+          const SnackBar(content: Text('当前正在通话中')),
+        );
+      return;
+    }
     final peerName = info.showName?.trim().isNotEmpty == true
         ? info.showName!
         : peerID;
+    unawaited(_callCtrl.startCall(
+      peerUserID: peerID,
+      type: type,
+      peerName: peerName,
+      peerAvatar: info.faceURL,
+    ));
     Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
         builder: (_) => CallPage(controller: _callCtrl),
       ),
-    );
-    _callCtrl.startCall(
-      peerUserID: peerID,
-      type: type,
-      peerName: peerName,
-      peerAvatar: info.faceURL,
     );
   }
 
