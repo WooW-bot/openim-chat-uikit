@@ -57,6 +57,7 @@ class CallController extends ChangeNotifier {
   Room? _room;
   Timer? _ringTimer;
   Timer? _durationTimer;
+  final Stopwatch _callStopwatch = Stopwatch();
 
   CallState _state = CallState.idle;
   CallType _callType = CallType.audio;
@@ -508,7 +509,8 @@ class CallController extends ChangeNotifier {
         }
       })
       ..on<RoomDisconnectedEvent>((_) {
-        if (isBusy) {
+        if (isBusy && !_finishing) {
+          onNotice?.call('通话连接已断开');
           _finish(recordState: null);
         }
       });
@@ -640,10 +642,17 @@ class CallController extends ChangeNotifier {
 
   void _startDurationTimer() {
     _durationTimer?.cancel();
+    _callStopwatch
+      ..reset()
+      ..start();
+    _durationSeconds = 0;
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_disposed) return;
-      _durationSeconds++;
-      _safeNotify();
+      final elapsed = _callStopwatch.elapsed.inSeconds;
+      if (elapsed != _durationSeconds) {
+        _durationSeconds = elapsed;
+        _safeNotify();
+      }
     });
   }
 
@@ -656,7 +665,12 @@ class CallController extends ChangeNotifier {
 
     final inv = _invitation;
     final recv = _peerUserID;
-    final duration = _durationSeconds;
+    final duration = _callStopwatch.isRunning
+        ? _callStopwatch.elapsed.inSeconds
+        : _durationSeconds;
+    _callStopwatch
+      ..stop()
+      ..reset();
 
     _localVideoTrack = null;
     _remoteVideoTrack = null;
