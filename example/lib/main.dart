@@ -243,6 +243,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   final ValueNotifier<String?> _playingVoiceId = ValueNotifier<String?>(null);
   StreamSubscription<PlayerState>? _playerStateSub;
   int _voicePlayToken = 0;
+  Timer? _callRingTimer;
+  bool _isCallRinging = false;
   int _tabIndex = 0;
 
   @override
@@ -308,7 +310,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           SnackBar(content: Text('通话失败: $err')),
         );
       },
-    )..startListening();
+    )
+      ..addListener(_syncCallRing)
+      ..startListening();
   }
 
   Future<CallCertificate> _fetchRtcCertificate(
@@ -377,7 +381,50 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     );
   }
 
+  void _syncCallRing() {
+    if (_callCtrl.state == CallState.incoming) {
+      _startCallRinging();
+    } else {
+      _stopCallRinging();
+    }
+  }
+
+  void _startCallRinging() {
+    if (_isCallRinging || !mounted) return;
+    _isCallRinging = true;
+    unawaited(_stopVoicePlay());
+    unawaited(_ringOnceWithVibrate());
+    _callRingTimer?.cancel();
+    _callRingTimer = Timer.periodic(const Duration(milliseconds: 2200), (_) {
+      if (!_isCallRinging || !mounted) {
+        _stopCallRinging();
+        return;
+      }
+      unawaited(_ringOnceWithVibrate());
+    });
+  }
+
+  void _stopCallRinging() {
+    if (!_isCallRinging && _callRingTimer == null) return;
+    _isCallRinging = false;
+    _callRingTimer?.cancel();
+    _callRingTimer = null;
+    unawaited(_ringPlayer.stop().catchError((_) {}));
+  }
+
+  Future<void> _ringOnceWithVibrate() async {
+    try {
+      await _ringPlayer.setAsset('assets/audio/message_ring.wav');
+      await _ringPlayer.seek(Duration.zero);
+      await _ringPlayer.play();
+      await HapticFeedback.heavyImpact();
+    } catch (e) {
+      debugPrint('call ring failed: $e');
+    }
+  }
+
   Future<void> _playMessageRing() async {
+    if (_callCtrl.isBusy) return;
     try {
       await _ringPlayer.setAsset('assets/audio/message_ring.wav');
       await _ringPlayer.seek(Duration.zero);
@@ -416,6 +463,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     WidgetsBinding.instance.removeObserver(this);
+    _stopCallRinging();
+    _callCtrl.removeListener(_syncCallRing);
     _notifier.stop();
     _callCtrl.dispose();
     _conversationCtrl.dispose();
