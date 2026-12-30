@@ -5,6 +5,7 @@ class CallSignalingType {
   static const int reject = 202;
   static const int cancel = 203;
   static const int hangup = 204;
+  static const int busy = 205;
   static const int callRecord = 901;
 
   static bool isCallSignal(int? customType) =>
@@ -12,7 +13,8 @@ class CallSignalingType {
       customType == accept ||
       customType == reject ||
       customType == cancel ||
-      customType == hangup;
+      customType == hangup ||
+      customType == busy;
 }
 
 enum CallType { audio, video }

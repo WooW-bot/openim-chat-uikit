@@ -270,12 +270,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       fetchCertificate: _fetchRtcCertificate,
       onIncomingCall: (ctrl) {
         if (!mounted) return;
-        Navigator.of(context).push(
-          MaterialPageRoute(
-            fullscreenDialog: true,
-            builder: (_) => CallPage(controller: ctrl),
-          ),
-        );
+        _openCallPage(ctrl);
       },
       onResolvePeerInfo: (userID) async {
         final match = _contactsCtrl.friends
@@ -290,35 +285,38 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       },
       onBusyLine: (_) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            const SnackBar(content: Text('对方忙线中，请稍后再拨')),
-          );
+        showWeChatToast(
+          context,
+          '对方忙线中，请稍后再拨',
+          icon: Icons.phone_disabled_rounded,
+        );
       },
       onOtherDeviceHandled: (accepted) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(
-            SnackBar(content: Text(accepted ? '已在其他设备接听' : '已在其他设备拒绝')),
-          );
+        showWeChatToast(
+          context,
+          accepted ? '已在其他设备接听' : '已在其他设备拒绝',
+        );
       },
       onNotice: (message) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(message)));
+        showWeChatToast(context, message);
       },
       onError: (err) {
         if (!mounted) return;
-        final raw = err.toString();
-        final friendly = raw.contains('NotAllowedError')
+        final lower = err.toString().toLowerCase();
+        final isPermError = lower.contains('notallowederror') ||
+            lower.contains('permission') ||
+            lower.contains('denied');
+        final friendly = isPermError
             ? '未获得麦克风或摄像头权限，请在系统设置中开启'
             : '通话失败: $err';
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text(friendly)));
+        showWeChatToast(
+          context,
+          friendly,
+          icon: Icons.error_outline_rounded,
+          duration: const Duration(milliseconds: 2600),
+        );
       },
     )
       ..addListener(_syncCallRing)
@@ -367,11 +365,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     final peerID = info.userID;
     if (peerID == null || peerID.isEmpty) return;
     if (_callCtrl.isBusy) {
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(content: Text('当前正在通话中')),
-        );
+      showWeChatToast(
+        context,
+        '当前正在通话中',
+        icon: Icons.phone_in_talk_rounded,
+      );
       return;
     }
     final peerName = info.showName?.trim().isNotEmpty == true
@@ -383,10 +381,27 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       peerName: peerName,
       peerAvatar: info.faceURL,
     ));
+    _openCallPage(_callCtrl);
+  }
+
+  void _openCallPage(CallController ctrl) {
+    CallFloatingWindow.hide();
     Navigator.of(context).push(
       MaterialPageRoute(
         fullscreenDialog: true,
-        builder: (_) => CallPage(controller: _callCtrl),
+        builder: (pageCtx) => CallPage(
+          controller: ctrl,
+          onMinimize: () {
+            Navigator.of(pageCtx).pop();
+            CallFloatingWindow.show(
+              context,
+              controller: ctrl,
+              onTapRestore: () {
+                if (mounted) _openCallPage(ctrl);
+              },
+            );
+          },
+        ),
       ),
     );
   }
@@ -480,6 +495,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
 
   @override
   void dispose() {
+    CallFloatingWindow.hide();
     WidgetsBinding.instance.removeObserver(this);
     _stopCallRinging();
     _callCtrl.removeListener(_syncCallRing);

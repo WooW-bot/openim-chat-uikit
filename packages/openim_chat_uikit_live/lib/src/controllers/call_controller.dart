@@ -220,6 +220,13 @@ class CallController extends ChangeNotifier {
       }
     } catch (e) {
       debugPrint('CallController.accept failed: $e');
+      if (!_disposed && _state != CallState.ended && _state != CallState.idle) {
+        unawaited(_sendSignal(
+          customType: CallSignalingType.reject,
+          invitation: inv,
+          recvUserID: inv.inviterUserID,
+        ));
+      }
       onError?.call(e);
       await _finish(recordState: null);
     }
@@ -371,8 +378,17 @@ class CallController extends ChangeNotifier {
 
       switch (customType) {
         case CallSignalingType.invite:
-          if (isBusy) return;
           if (inv.inviterUserID == _selfUserID) return;
+          if (isBusy) {
+            // Notify caller immediately so they do not wait 30s to timeout
+            // when the backend /user/rtc/get_token omits busyLineUserIDList.
+            unawaited(_sendSignal(
+              customType: CallSignalingType.busy,
+              invitation: inv,
+              recvUserID: inv.inviterUserID,
+            ));
+            return;
+          }
           _isOutgoing = false;
           _invitation = inv;
           _callType = inv.callType;
@@ -430,6 +446,14 @@ class CallController extends ChangeNotifier {
         case CallSignalingType.hangup:
           if (!_matchesActiveRoom(inv)) return;
           _cancelRingTimer();
+          _finish(recordState: null);
+          break;
+        case CallSignalingType.busy:
+          if (!_matchesActiveRoom(inv)) return;
+          if (!_isOutgoing || _state != CallState.calling) return;
+          _cancelRingTimer();
+          final busyId = msg.sendID ?? inv.inviteeUserIDList.firstOrNull ?? '';
+          onBusyLine?.call(busyId.isEmpty ? const [] : [busyId]);
           _finish(recordState: null);
           break;
       }

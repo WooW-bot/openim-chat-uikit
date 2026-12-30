@@ -36,3 +36,4 @@ export 'src/widgets/message_bubble.dart';
 export 'src/widgets/unread_badge.dart';
 export 'src/widgets/wechat_action_sheet.dart';
 export 'src/widgets/wechat_avatar.dart';
+export 'src/widgets/wechat_toast.dart';
