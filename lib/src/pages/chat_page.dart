@@ -1747,15 +1747,6 @@ class _ChatPageState extends State<ChatPage> {
       case MessageType.location:
         widget.onTapLocation?.call(msg);
       case MessageType.custom:
-        final call = MessageFormatter.parseCallMessage(msg);
-        if (call != null) {
-          if (call.type == 'video') {
-            widget.onVideoCallTap?.call();
-          } else {
-            widget.onVoiceCallTap?.call();
-          }
-          break;
-        }
         if (MessageFormatter.parseMeetingMessage(msg) != null) {
           widget.onTapMeeting?.call(msg);
         }
