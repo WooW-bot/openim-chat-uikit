@@ -6,6 +6,7 @@ import '../controllers/conversation_controller.dart';
 import '../theme/chat_theme.dart';
 import '../utils/message_formatter.dart';
 import '../widgets/unread_badge.dart';
+import '../widgets/wechat_action_sheet.dart';
 import '../widgets/wechat_avatar.dart';
 import '../widgets/wechat_icon.dart';
 
@@ -144,10 +145,27 @@ class _ConversationListPageState extends State<ConversationListPage> {
                 color: theme.primaryTextColor,
                 size: 24,
               ),
-              onSelected: (value) {
+              onSelected: (value) async {
                 switch (value) {
                   case 'group':
                     widget.onCreateGroupTap?.call();
+                    break;
+                  case 'add_contact':
+                    final action = await showWeChatActionSheet<String>(
+                      context: context,
+                      items: const [
+                        WeChatActionSheetItem(label: '添加好友', value: 'friend'),
+                        WeChatActionSheetItem(
+                          label: '添加群聊',
+                          value: 'join_group',
+                        ),
+                      ],
+                    );
+                    if (action == 'friend') {
+                      widget.onAddFriendTap?.call();
+                    } else if (action == 'join_group') {
+                      widget.onAddGroupTap?.call();
+                    }
                     break;
                   case 'friend':
                     widget.onAddFriendTap?.call();
@@ -167,7 +185,44 @@ class _ConversationListPageState extends State<ConversationListPage> {
                 }
               },
               itemBuilder: (_) => [
-                if (widget.onAddFriendTap != null)
+                if (widget.onCreateGroupTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'group',
+                    child: Row(
+                      children: [
+                        WeChatIcon(
+                          'menu_chat',
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '创建群聊',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onAddFriendTap != null &&
+                    widget.onAddGroupTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'add_contact',
+                    child: Row(
+                      children: [
+                        WeChatIcon(
+                          'menu_add_friend',
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '添加好友/群',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  )
+                else if (widget.onAddFriendTap != null)
                   const PopupMenuItem<String>(
                     value: 'friend',
                     child: Row(
@@ -184,8 +239,8 @@ class _ConversationListPageState extends State<ConversationListPage> {
                         ),
                       ],
                     ),
-                  ),
-                if (widget.onAddGroupTap != null)
+                  )
+                else if (widget.onAddGroupTap != null)
                   const PopupMenuItem<String>(
                     value: 'join_group',
                     child: Row(
@@ -198,24 +253,6 @@ class _ConversationListPageState extends State<ConversationListPage> {
                         SizedBox(width: 12),
                         Text(
                           '添加群聊',
-                          style: TextStyle(color: Colors.white, fontSize: 15),
-                        ),
-                      ],
-                    ),
-                  ),
-                if (widget.onCreateGroupTap != null)
-                  const PopupMenuItem<String>(
-                    value: 'group',
-                    child: Row(
-                      children: [
-                        WeChatIcon(
-                          'menu_chat',
-                          color: Colors.white,
-                          size: 20,
-                        ),
-                        SizedBox(width: 12),
-                        Text(
-                          '创建群聊',
                           style: TextStyle(color: Colors.white, fontSize: 15),
                         ),
                       ],
