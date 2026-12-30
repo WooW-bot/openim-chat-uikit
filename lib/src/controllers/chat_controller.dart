@@ -794,53 +794,34 @@ class ChatController extends ChangeNotifier {
     _markRevoked(id);
   }
 
-  Future<void> deleteMessage(Message message) async {
-    final id = message.clientMsgID;
-    if (_disposed || id == null) return;
+  Future<void> deleteMessage(Message message) => deleteMessages([message]);
 
-    await OpenIM.iMManager.messageManager.deleteMessageFromLocalStorage(
-      conversationID: conversationID,
-      clientMsgID: id,
-    );
-    if (_disposed) return;
-
-    _removeByClientMsgID(id);
-  }
-
-  /// Deletes multiple messages in parallel and refreshes the list in a single
-  /// frame so they disappear together instead of one by one.
+  /// Deletes one or more messages in a single unified SDK batch request and
+  /// refreshes the list in a single frame.
   Future<void> deleteMessages(List<Message> messages) async {
-    final ids = messages
-        .map((m) => m.clientMsgID)
-        .whereType<String>()
-        .where((id) => id.isNotEmpty)
-        .toSet();
-    if (_disposed || ids.isEmpty) return;
+    final ids = <String>{};
+    final seqs = <int>{};
+    for (final m in messages) {
+      final id = m.clientMsgID;
+      if (id != null && id.isNotEmpty) ids.add(id);
+      final seq = m.seq ?? 0;
+      if (seq != 0) seqs.add(seq);
+    }
+    if (_disposed || (ids.isEmpty && seqs.isEmpty)) return;
 
-    final deletedIds = <String>{};
-    Object? firstError;
-    await Future.wait(
-      ids.map((id) async {
-        try {
-          await OpenIM.iMManager.messageManager.deleteMessageFromLocalStorage(
-            conversationID: conversationID,
-            clientMsgID: id,
-          );
-          deletedIds.add(id);
-        } catch (e) {
-          firstError ??= e;
-        }
-      }),
+    await OpenIM.iMManager.messageManager.deleteMessagesFromLocalStorage(
+      conversationID: conversationID,
+      clientMsgIDs: ids.toList(),
+      seqs: seqs.toList(),
     );
     if (_disposed) return;
 
-    if (deletedIds.isNotEmpty) {
-      _messages.removeWhere(
-        (m) => m.clientMsgID != null && deletedIds.contains(m.clientMsgID),
-      );
-      _safeNotify();
-    }
-    if (firstError != null) throw firstError!;
+    _messages.removeWhere(
+      (m) =>
+          (m.clientMsgID != null && ids.contains(m.clientMsgID)) ||
+          ((m.seq ?? 0) != 0 && seqs.contains(m.seq)),
+    );
+    _safeNotify();
   }
 
   Future<void> retrySend(
