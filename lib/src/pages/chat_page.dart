@@ -1671,9 +1671,9 @@ class _ChatPageState extends State<ChatPage> {
     if (confirmed != true || !mounted) return;
     try {
       for (final msg in selected) {
-        await widget.controller.deleteMessage(msg);
         _stopVoiceIfPlaying(msg);
       }
+      await widget.controller.deleteMessages(selected);
       if (!mounted) return;
       _exitSelectMode();
     } catch (e) {

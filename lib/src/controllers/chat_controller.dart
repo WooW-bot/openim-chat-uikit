@@ -807,6 +807,42 @@ class ChatController extends ChangeNotifier {
     _removeByClientMsgID(id);
   }
 
+  /// Deletes multiple messages in parallel and refreshes the list in a single
+  /// frame so they disappear together instead of one by one.
+  Future<void> deleteMessages(List<Message> messages) async {
+    final ids = messages
+        .map((m) => m.clientMsgID)
+        .whereType<String>()
+        .where((id) => id.isNotEmpty)
+        .toSet();
+    if (_disposed || ids.isEmpty) return;
+
+    final deletedIds = <String>{};
+    Object? firstError;
+    await Future.wait(
+      ids.map((id) async {
+        try {
+          await OpenIM.iMManager.messageManager.deleteMessageFromLocalStorage(
+            conversationID: conversationID,
+            clientMsgID: id,
+          );
+          deletedIds.add(id);
+        } catch (e) {
+          firstError ??= e;
+        }
+      }),
+    );
+    if (_disposed) return;
+
+    if (deletedIds.isNotEmpty) {
+      _messages.removeWhere(
+        (m) => m.clientMsgID != null && deletedIds.contains(m.clientMsgID),
+      );
+      _safeNotify();
+    }
+    if (firstError != null) throw firstError!;
+  }
+
   Future<void> retrySend(
     Message message, {
     OfflinePushInfo? offlinePushInfo,
