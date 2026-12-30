@@ -23,6 +23,7 @@ class ConversationListPage extends StatefulWidget {
     this.onAddFriendTap,
     this.onAddGroupTap,
     this.onMeetingTap,
+    this.onVoiceRoomTap,
     this.onScanTap,
     this.statusBannerText,
     this.emptyBuilder,
@@ -39,6 +40,7 @@ class ConversationListPage extends StatefulWidget {
   final VoidCallback? onAddFriendTap;
   final VoidCallback? onAddGroupTap;
   final VoidCallback? onMeetingTap;
+  final VoidCallback? onVoiceRoomTap;
   final VoidCallback? onScanTap;
   /// Optional top connection status banner (e.g. "正在连接…" / "当前网络不可用").
   final String? statusBannerText;
@@ -128,6 +130,7 @@ class _ConversationListPageState extends State<ConversationListPage> {
               widget.onAddFriendTap != null ||
               widget.onAddGroupTap != null ||
               widget.onMeetingTap != null ||
+              widget.onVoiceRoomTap != null ||
               widget.onScanTap != null)
             PopupMenuButton<String>(
               color: const Color(0xFF4C4C4C),
@@ -154,6 +157,9 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     break;
                   case 'meeting':
                     widget.onMeetingTap?.call();
+                    break;
+                  case 'voice_room':
+                    widget.onVoiceRoomTap?.call();
                     break;
                   case 'scan':
                     widget.onScanTap?.call();
@@ -228,6 +234,24 @@ class _ConversationListPageState extends State<ConversationListPage> {
                         SizedBox(width: 12),
                         Text(
                           '视频会议',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onVoiceRoomTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'voice_room',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.spatial_audio_off_rounded,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '语音房',
                           style: TextStyle(color: Colors.white, fontSize: 15),
                         ),
                       ],

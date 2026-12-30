@@ -1020,15 +1020,24 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       items: const [
         WeChatActionSheetItem(label: '发起会议', value: 'start'),
         WeChatActionSheetItem(label: '加入会议', value: 'join'),
-        WeChatActionSheetItem(label: '发起语音房', value: 'voice_start'),
-        WeChatActionSheetItem(label: '加入语音房', value: 'voice_join'),
       ],
     );
     if (action == 'start') {
       _promptStartMeeting();
     } else if (action == 'join') {
       _promptJoinMeeting();
-    } else if (action == 'voice_start') {
+    }
+  }
+
+  Future<void> _openVoiceRoomSheet() async {
+    final action = await showWeChatActionSheet<String>(
+      context: context,
+      items: const [
+        WeChatActionSheetItem(label: '发起语音房', value: 'voice_start'),
+        WeChatActionSheetItem(label: '加入语音房', value: 'voice_join'),
+      ],
+    );
+    if (action == 'voice_start') {
       _promptStartVoiceRoom();
     } else if (action == 'voice_join') {
       _promptJoinVoiceRoom();
@@ -1626,6 +1635,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             },
             onAddGroupTap: _openJoinGroupDialog,
             onMeetingTap: _openMeetingSheet,
+            onVoiceRoomTap: _openVoiceRoomSheet,
             onScanTap: () {
               ScaffoldMessenger.of(context)
                 ..hideCurrentSnackBar()
