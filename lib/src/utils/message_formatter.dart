@@ -270,6 +270,8 @@ class MessageFormatter {
         if (call != null) return formatCallPreview(call, isSelf: isSelf);
         final meeting = parseMeetingMessage(msg);
         if (meeting != null) return '[会议] ${meeting.title}';
+        final voiceRoom = parseVoiceRoomMessage(msg);
+        if (voiceRoom != null) return '[语音房] ${voiceRoom.title}';
         return msg.customElem?.description?.trim().isNotEmpty == true
             ? msg.customElem!.description!
             : '[自定义消息]';
@@ -324,6 +326,10 @@ class MessageFormatter {
         final meeting = parseMeetingMessage(msg);
         if (meeting != null) {
           return '[会议] ${meeting.title}';
+        }
+        final voiceRoom = parseVoiceRoomMessage(msg);
+        if (voiceRoom != null) {
+          return '[语音房] ${voiceRoom.title}';
         }
         return msg.customElem?.description?.trim().isNotEmpty == true
             ? msg.customElem!.description!
@@ -406,6 +412,39 @@ class MessageFormatter {
       return (
         meetingID: meetingID,
         title: (data['title'] ?? '会议').toString(),
+        creatorUserID: (data['creatorUserID'] ?? '').toString(),
+        groupID: data['groupID']?.toString(),
+        startTime: (data['startTime'] as num?)?.toInt() ?? 0,
+        status: (data['status'] ?? 'ongoing').toString(),
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Parses an OpenIM voice room invitation card custom message (`customType == 903`).
+  static ({
+    String roomID,
+    String title,
+    String creatorUserID,
+    String? groupID,
+    int startTime,
+    String status,
+  })? parseVoiceRoomMessage(Message msg) {
+    if (msg.contentType != MessageType.custom) return null;
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['customType'] != 903) return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final roomID = (data['roomID'] ?? data['meetingID'] ?? '').toString();
+      if (roomID.isEmpty) return null;
+      return (
+        roomID: roomID,
+        title: (data['title'] ?? '语音房').toString(),
         creatorUserID: (data['creatorUserID'] ?? '').toString(),
         groupID: data['groupID']?.toString(),
         startTime: (data['startTime'] as num?)?.toInt() ?? 0,

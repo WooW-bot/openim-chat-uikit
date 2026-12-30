@@ -306,6 +306,10 @@ class MessageBubble extends StatelessWidget {
         if (meeting != null) {
           return _buildMeetingCard(theme, meeting);
         }
+        final voiceRoom = MessageFormatter.parseVoiceRoomMessage(message);
+        if (voiceRoom != null) {
+          return _buildVoiceRoomCard(theme, voiceRoom);
+        }
         final customText = MessageFormatter.bubbleText(message);
         if (customText.trim().isEmpty) return null;
         return _textBox(theme, customText);
@@ -420,6 +424,89 @@ class MessageBubble extends StatelessWidget {
             padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
             child: Text(
               '会议 · 点击加入',
+              style: TextStyle(color: theme.primaryColor, fontSize: 11.5),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildVoiceRoomCard(
+    ChatThemeData theme,
+    ({
+      String roomID,
+      String title,
+      String creatorUserID,
+      String? groupID,
+      int startTime,
+      String status,
+    }) room,
+  ) {
+    final timeLabel = room.startTime > 0
+        ? MessageFormatter.formatTime(
+            room.startTime,
+            showTimeForOlder: true,
+          )
+        : '进行中';
+    return _cardShell(
+      theme,
+      width: 232,
+      child: Column(
+        mainAxisSize: MainAxisSize.min,
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Padding(
+            padding: const EdgeInsets.fromLTRB(12, 12, 12, 10),
+            child: Row(
+              children: [
+                Container(
+                  width: 38,
+                  height: 38,
+                  decoration: BoxDecoration(
+                    color: const Color(0xFF07C160).withValues(alpha: 0.14),
+                    borderRadius: BorderRadius.circular(6),
+                  ),
+                  child: const Icon(
+                    Icons.spatial_audio_off_rounded,
+                    color: Color(0xFF07C160),
+                    size: 22,
+                  ),
+                ),
+                const SizedBox(width: 10),
+                Expanded(
+                  child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(
+                        room.title,
+                        maxLines: 1,
+                        overflow: TextOverflow.ellipsis,
+                        style: TextStyle(
+                          color: theme.primaryTextColor,
+                          fontSize: 15,
+                          fontWeight: FontWeight.w500,
+                        ),
+                      ),
+                      const SizedBox(height: 3),
+                      Text(
+                        timeLabel,
+                        style: TextStyle(
+                          color: theme.secondaryTextColor,
+                          fontSize: 12,
+                        ),
+                      ),
+                    ],
+                  ),
+                ),
+              ],
+            ),
+          ),
+          Divider(height: 0.5, thickness: 0.5, color: theme.dividerColor),
+          Padding(
+            padding: const EdgeInsets.symmetric(horizontal: 12, vertical: 6),
+            child: Text(
+              '语音房 · 点击加入',
               style: TextStyle(color: theme.primaryColor, fontSize: 11.5),
             ),
           ),

@@ -1747,7 +1747,8 @@ class _ChatPageState extends State<ChatPage> {
       case MessageType.location:
         widget.onTapLocation?.call(msg);
       case MessageType.custom:
-        if (MessageFormatter.parseMeetingMessage(msg) != null) {
+        if (MessageFormatter.parseMeetingMessage(msg) != null ||
+            MessageFormatter.parseVoiceRoomMessage(msg) != null) {
           widget.onTapMeeting?.call(msg);
         }
     }

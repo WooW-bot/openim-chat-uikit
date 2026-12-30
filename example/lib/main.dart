@@ -1020,12 +1020,93 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       items: const [
         WeChatActionSheetItem(label: '发起会议', value: 'start'),
         WeChatActionSheetItem(label: '加入会议', value: 'join'),
+        WeChatActionSheetItem(label: '发起语音房', value: 'voice_start'),
+        WeChatActionSheetItem(label: '加入语音房', value: 'voice_join'),
       ],
     );
     if (action == 'start') {
       _promptStartMeeting();
     } else if (action == 'join') {
       _promptJoinMeeting();
+    } else if (action == 'voice_start') {
+      _promptStartVoiceRoom();
+    } else if (action == 'voice_join') {
+      _promptJoinVoiceRoom();
+    }
+  }
+
+  Future<void> _promptStartVoiceRoom() async {
+    final nav = Navigator.of(context);
+    final selfName = OpenIM.iMManager.userInfo.nickname?.trim();
+    final defaultTitle =
+        '${selfName?.isNotEmpty == true ? selfName! : '我'}的语音房';
+    final result = await showDialog<({String first, String second})>(
+      context: context,
+      builder: (_) => _TwoFieldDialog(
+        title: '发起语音房',
+        firstHint: '输入语音房主题',
+        firstInitial: defaultTitle,
+        secondHint: '房间密码（可选）',
+        confirmLabel: '开房',
+      ),
+    );
+    if (result == null || result.first.isEmpty || !mounted) return;
+
+    try {
+      final res = await _callMeetingApi(
+        path: '/meeting/create',
+        body: {'title': result.first, 'password': result.second},
+      );
+      if (!mounted) return;
+      final room = VoiceRoomInfo(
+        roomID: res.meeting.meetingID,
+        title: res.meeting.title,
+        creatorUserID: res.meeting.creatorUserID,
+        groupID: res.meeting.groupID,
+        startTime: res.meeting.startTime,
+        status: res.meeting.status,
+      );
+      _openVoiceRoom(nav, room, initialCert: res.cert);
+    } catch (e) {
+      if (!mounted) return;
+      showWeChatToast(context, '发起语音房失败: $e');
+    }
+  }
+
+  Future<void> _promptJoinVoiceRoom() async {
+    final nav = Navigator.of(context);
+    final result = await showDialog<({String first, String second})>(
+      context: context,
+      builder: (_) => const _TwoFieldDialog(
+        title: '加入语音房',
+        firstHint: '输入 9 位房号',
+        firstKeyboardType: TextInputType.number,
+        secondHint: '房间密码（如有）',
+        confirmLabel: '加入',
+      ),
+    );
+    final roomID = result?.first.replaceAll(' ', '').trim() ?? '';
+    final password = result?.second.trim() ?? '';
+    if (roomID.isEmpty || !mounted) return;
+
+    try {
+      final res = await _callMeetingApi(
+        path: '/meeting/join',
+        body: {'meetingID': roomID, 'password': password},
+      );
+      if (!mounted) return;
+      final room = VoiceRoomInfo(
+        roomID: res.meeting.meetingID,
+        title: res.meeting.title,
+        creatorUserID: res.meeting.creatorUserID,
+        groupID: res.meeting.groupID,
+        startTime: res.meeting.startTime,
+        status: res.meeting.status,
+      );
+      _openVoiceRoom(nav, room, initialCert: res.cert);
+    } catch (e) {
+      if (!mounted) return;
+      showWeChatToast(context, '加入语音房失败: $e');
     }
   }
 
@@ -1093,17 +1174,151 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     if (raw == null || raw.isEmpty) return;
     try {
       final decoded = jsonDecode(raw);
-      if (decoded is! Map || decoded['customType'] != MeetingInfo.customType) {
-        return;
-      }
+      if (decoded is! Map) return;
+      final customType = decoded['customType'];
       final data = decoded['data'];
       if (data is! Map) return;
-      final meeting = MeetingInfo.fromDataMap(Map<String, dynamic>.from(data));
-      if (meeting.meetingID.isEmpty) return;
-      _openMeetingRoom(Navigator.of(context), meeting);
+      final dataMap = Map<String, dynamic>.from(data);
+      if (customType == MeetingInfo.customType) {
+        final meeting = MeetingInfo.fromDataMap(dataMap);
+        if (meeting.meetingID.isEmpty) return;
+        _openMeetingRoom(Navigator.of(context), meeting);
+      } else if (customType == VoiceRoomInfo.customType) {
+        final room = VoiceRoomInfo.fromDataMap(dataMap);
+        if (room.roomID.isEmpty) return;
+        _openVoiceRoom(Navigator.of(context), room);
+      }
     } catch (e) {
       debugPrint('openMeetingFromMessage failed: $e');
     }
+  }
+
+  Future<void> _shareVoiceRoomToChat(VoiceRoomController roomCtrl) async {
+    final conversations = await OpenIM.iMManager.conversationManager
+        .getConversationListSplit(offset: 0, count: 50);
+    if (!mounted) return;
+    final target = await showModalBottomSheet<ConversationInfo>(
+      context: context,
+      builder: (sheetCtx) => SafeArea(
+        child: conversations.isEmpty
+            ? const Padding(
+                padding: EdgeInsets.symmetric(vertical: 36),
+                child: Center(child: Text('暂无可分享的会话')),
+              )
+            : ListView.builder(
+                shrinkWrap: true,
+                itemCount: conversations.length,
+                itemBuilder: (_, i) {
+                  final c = conversations[i];
+                  final name = c.showName?.trim().isNotEmpty == true
+                      ? c.showName!
+                      : c.conversationID;
+                  return ListTile(
+                    leading: WeChatAvatar(
+                      url: c.faceURL,
+                      name: name,
+                      size: 36,
+                      radius: 5,
+                      isGroup: c.isGroupChat,
+                    ),
+                    title: Text(name,
+                        maxLines: 1, overflow: TextOverflow.ellipsis),
+                    onTap: () => Navigator.pop(sheetCtx, c),
+                  );
+                },
+              ),
+      ),
+    );
+    if (target == null) return;
+    try {
+      final room = roomCtrl.roomInfo;
+      final draft = await OpenIM.iMManager.messageManager.createCustomMessage(
+        data: jsonEncode(room.toCustomPayload()),
+        extension: '',
+        description: '[语音房] ${room.title}',
+      );
+      await OpenIM.iMManager.messageManager.sendMessage(
+        message: draft,
+        offlinePushInfo: OfflinePushInfo(
+          title: '语音房邀请',
+          desc: room.title,
+        ),
+        userID: target.isSingleChat ? target.userID : null,
+        groupID: target.isGroupChat ? target.groupID : null,
+      );
+      if (!mounted) return;
+      showWeChatToast(
+        context,
+        '已发送语音房邀请',
+        icon: Icons.check_circle_outline_rounded,
+      );
+    } catch (e) {
+      if (!mounted) return;
+      showWeChatToast(context, '发送失败: $e');
+    }
+  }
+
+  void _openVoiceRoom(
+    NavigatorState nav,
+    VoiceRoomInfo room, {
+    CallCertificate? initialCert,
+  }) {
+    final ctrl = VoiceRoomController(
+      roomInfo: room,
+      fetchCertificate: (roomID, userID) async {
+        if (initialCert != null && initialCert.roomID == roomID) {
+          return initialCert;
+        }
+        try {
+          final res = await _callMeetingApi(
+            path: '/meeting/join',
+            body: {'meetingID': roomID},
+          );
+          return res.cert;
+        } catch (e) {
+          final lower = e.toString().toLowerCase();
+          final needsPassword =
+              lower.contains('password') || lower.contains('密码');
+          if (!needsPassword || !mounted) rethrow;
+          final password = await _promptMeetingPasswordDialog();
+          if (password == null || password.isEmpty) {
+            throw StateError('已取消输入房间密码');
+          }
+          final res = await _callMeetingApi(
+            path: '/meeting/join',
+            body: {'meetingID': roomID, 'password': password},
+          );
+          return res.cert;
+        }
+      },
+      onNotice: (message) {
+        if (!mounted) return;
+        showWeChatToast(context, message);
+      },
+      onError: (e) {
+        if (!mounted) return;
+        if (e.toString().contains('已取消输入房间密码')) return;
+        showWeChatToast(context, '加入语音房失败: $e');
+      },
+    );
+    nav
+        .push<bool>(
+          MaterialPageRoute(
+            builder: (_) => VoiceRoomPage(
+              controller: ctrl,
+              onShareRoom: _shareVoiceRoomToChat,
+            ),
+          ),
+        )
+        .then((endRoom) {
+      if (!_isOnLoginPage &&
+          !_handlingInvalidSession &&
+          endRoom == true &&
+          room.creatorUserID == OpenIM.iMManager.userID) {
+        _endMeetingOnServer(room.roomID);
+      }
+      ctrl.dispose();
+    });
   }
 
   Future<void> _shareMeetingToChat(MeetingController meetingCtrl) async {
