@@ -131,6 +131,58 @@ class _AutoLoginGateState extends State<_AutoLoginGate> {
     _tryRestoreSession();
   }
 
+  Future<void> _tryRestoreSession() async {
+    final session = await SessionStore.load();
+    if (!mounted) return;
+    if (session == null) {
+      debugPrint('[AutoLogin] no saved session, showing LoginPage');
+      setState(() => _checking = false);
+      return;
+    }
+
+    // WeChat-style instant entry: navigate straight to HomePage with zero
+    // blocking splash spinner and restore the IM session in the background.
+    _isOnLoginPage = false;
+    Navigator.of(context).pushReplacement(
+      PageRouteBuilder<void>(
+        transitionDuration: Duration.zero,
+        reverseTransitionDuration: Duration.zero,
+        pageBuilder: (_, __, ___) => _HomePage(
+          chatApiAddr: session.chatApiAddr,
+          chatToken: session.chatToken,
+          pendingSession: session,
+        ),
+      ),
+    );
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    if (!_checking) {
+      return _buildLoginPage();
+    }
+    return Scaffold(
+      backgroundColor: ChatThemeData.of(context).pageBackground,
+    );
+  }
+}
+
+class _HomePage extends StatefulWidget {
+  const _HomePage({
+    required this.chatApiAddr,
+    required this.chatToken,
+    this.pendingSession,
+  });
+
+  final String chatApiAddr;
+  final String chatToken;
+  final SessionData? pendingSession;
+
+  @override
+  State<_HomePage> createState() => _HomePageState();
+}
+
+class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   static const _tokenErrorCodes = <int>[
     SDKErrorCode.tokenHasExpired,
     SDKErrorCode.tokenInvalid,
@@ -141,96 +193,6 @@ class _AutoLoginGateState extends State<_AutoLoginGate> {
     SDKErrorCode.tokenNotExist,
   ];
 
-  Future<void> _tryRestoreSession() async {
-    final session = await SessionStore.load();
-    if (session == null) {
-      debugPrint('[AutoLogin] no saved session, showing LoginPage');
-      if (mounted) setState(() => _checking = false);
-      return;
-    }
-
-    try {
-      final dataDir = session.dataDir.isNotEmpty
-          ? session.dataDir
-          : await SessionStore.defaultDataDir();
-      debugPrint(
-        '[AutoLogin] restoring userID=${session.userID} dataDir=$dataDir',
-      );
-      await initAndLoginIM(
-        userID: session.userID,
-        imToken: session.imToken,
-        apiAddr: session.apiAddr,
-        wsAddr: session.wsAddr,
-        dataDir: dataDir,
-        platformID: session.platformID,
-        onSessionInvalidated: _handleSessionInvalidated,
-      );
-
-      debugPrint('[AutoLogin] restored successfully');
-      if (!mounted) return;
-      _isOnLoginPage = false;
-      Navigator.of(context).pushReplacement(
-        MaterialPageRoute(
-          builder: (_) => _HomePage(
-            chatApiAddr: session.chatApiAddr,
-            chatToken: session.chatToken,
-          ),
-        ),
-      );
-    } catch (e, st) {
-      final msg = e.toString();
-      final isTokenError = _tokenErrorCodes
-          .any((code) => RegExp('\\b$code\\b').hasMatch(msg));
-      debugPrint(
-        '[AutoLogin] restore failed (isTokenError=$isTokenError): $e\n$st',
-      );
-      // 仅在 Token 失效/被踢时清除本地登录态；网络抖动等临时错误保留会话以便下次重试。
-      if (isTokenError) {
-        await SessionStore.clear();
-      }
-      if (mounted) setState(() => _checking = false);
-    }
-  }
-
-  @override
-  Widget build(BuildContext context) {
-    if (!_checking) {
-      return _buildLoginPage();
-    }
-    final theme = ChatThemeData.of(context);
-    return Scaffold(
-      backgroundColor: theme.pageBackground,
-      body: Center(
-        child: Column(
-          mainAxisSize: MainAxisSize.min,
-          children: [
-            CircularProgressIndicator(color: theme.primaryColor),
-            const SizedBox(height: 16),
-            Text(
-              '正在恢复登录...',
-              style: TextStyle(color: theme.secondaryTextColor, fontSize: 14),
-            ),
-          ],
-        ),
-      ),
-    );
-  }
-}
-
-class _HomePage extends StatefulWidget {
-  const _HomePage({
-    required this.chatApiAddr,
-    required this.chatToken,
-  });
-
-  final String chatApiAddr;
-  final String chatToken;
-
-  @override
-  State<_HomePage> createState() => _HomePageState();
-}
-
-class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   late final ConversationController _conversationCtrl;
   late final ContactsController _contactsCtrl;
   late final UIKitNotificationHandler _notifier;
@@ -246,6 +208,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   Timer? _callRingTimer;
   bool _isCallRinging = false;
   int _tabIndex = 0;
+  String? _statusBannerText;
 
   @override
   void initState() {
@@ -321,6 +284,51 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     )
       ..addListener(_syncCallRing)
       ..startListening();
+
+    final pending = widget.pendingSession;
+    if (pending != null) {
+      _statusBannerText = '正在连接…';
+      unawaited(_restoreSessionInBackground(pending));
+    }
+  }
+
+  Future<void> _restoreSessionInBackground(SessionData session) async {
+    try {
+      final dataDir = session.dataDir.isNotEmpty
+          ? session.dataDir
+          : await SessionStore.defaultDataDir();
+      debugPrint(
+        '[AutoLogin] restoring userID=${session.userID} dataDir=$dataDir',
+      );
+      await initAndLoginIM(
+        userID: session.userID,
+        imToken: session.imToken,
+        apiAddr: session.apiAddr,
+        wsAddr: session.wsAddr,
+        dataDir: dataDir,
+        platformID: session.platformID,
+        onSessionInvalidated: _handleSessionInvalidated,
+      );
+      if (!mounted) return;
+      setState(() => _statusBannerText = null);
+      unawaited(_conversationCtrl.load());
+      unawaited(_contactsCtrl.load());
+      debugPrint('[AutoLogin] restored successfully');
+    } catch (e, st) {
+      final msg = e.toString();
+      final isTokenError = _tokenErrorCodes
+          .any((code) => RegExp('\\b$code\\b').hasMatch(msg));
+      debugPrint(
+        '[AutoLogin] restore failed (isTokenError=$isTokenError): $e\n$st',
+      );
+      if (!mounted) return;
+      if (isTokenError) {
+        await SessionStore.clear();
+        await _resetToLoginPage(reason: '登录已过期，请重新登录');
+      } else {
+        setState(() => _statusBannerText = '当前网络不可用，请检查网络设置');
+      }
+    }
   }
 
   Future<CallCertificate> _fetchRtcCertificate(
@@ -1614,6 +1622,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         children: [
           ConversationListPage(
             controller: _conversationCtrl,
+            statusBannerText: _statusBannerText,
             onTapConversation: _openChat,
             onCreateGroupTap: () {
               Navigator.of(context).push(
