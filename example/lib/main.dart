@@ -382,26 +382,32 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   }
 
   void _syncCallRing() {
-    if (_callCtrl.state == CallState.incoming) {
-      _startCallRinging();
+    final state = _callCtrl.state;
+    if (state == CallState.incoming) {
+      _startCallRinging(vibrate: true);
+    } else if (state == CallState.calling) {
+      _startCallRinging(vibrate: false);
     } else {
       _stopCallRinging();
     }
   }
 
-  void _startCallRinging() {
+  void _startCallRinging({required bool vibrate}) {
     if (_isCallRinging || !mounted) return;
     _isCallRinging = true;
     unawaited(_stopVoicePlay());
-    unawaited(_ringOnceWithVibrate());
+    unawaited(_ringOnceWithVibrate(vibrate: vibrate));
     _callRingTimer?.cancel();
-    _callRingTimer = Timer.periodic(const Duration(milliseconds: 2200), (_) {
-      if (!_isCallRinging || !mounted) {
-        _stopCallRinging();
-        return;
-      }
-      unawaited(_ringOnceWithVibrate());
-    });
+    _callRingTimer = Timer.periodic(
+      Duration(milliseconds: vibrate ? 2200 : 2800),
+      (_) {
+        if (!_isCallRinging || !mounted) {
+          _stopCallRinging();
+          return;
+        }
+        unawaited(_ringOnceWithVibrate(vibrate: vibrate));
+      },
+    );
   }
 
   void _stopCallRinging() {
@@ -412,12 +418,14 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     unawaited(_ringPlayer.stop().catchError((_) {}));
   }
 
-  Future<void> _ringOnceWithVibrate() async {
+  Future<void> _ringOnceWithVibrate({required bool vibrate}) async {
     try {
       await _ringPlayer.setAsset('assets/audio/message_ring.wav');
       await _ringPlayer.seek(Duration.zero);
       await _ringPlayer.play();
-      await HapticFeedback.heavyImpact();
+      if (vibrate) {
+        await HapticFeedback.heavyImpact();
+      }
     } catch (e) {
       debugPrint('call ring failed: $e');
     }
