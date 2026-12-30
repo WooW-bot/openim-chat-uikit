@@ -1055,9 +1055,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('发起会议失败: $e')));
+      showWeChatToast(context, '发起会议失败: $e');
     }
   }
 
@@ -1086,9 +1084,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       _openMeetingRoom(nav, res.meeting, initialCert: res.cert);
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('加入会议失败: $e')));
+      showWeChatToast(context, '加入会议失败: $e');
     }
   }
 
@@ -1158,19 +1154,14 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         groupID: target.isGroupChat ? target.groupID : null,
       );
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(
-          const SnackBar(
-            content: Text('已发送会议邀请'),
-            duration: Duration(seconds: 2),
-          ),
-        );
+      showWeChatToast(
+        context,
+        '已发送会议邀请',
+        icon: Icons.check_circle_outline_rounded,
+      );
     } catch (e) {
       if (!mounted) return;
-      ScaffoldMessenger.of(context)
-        ..hideCurrentSnackBar()
-        ..showSnackBar(SnackBar(content: Text('发送失败: $e')));
+      showWeChatToast(context, '发送失败: $e');
     }
   }
 
@@ -1185,17 +1176,42 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         if (initialCert != null && initialCert.roomID == roomID) {
           return initialCert;
         }
-        final res = await _callMeetingApi(
-          path: '/meeting/join',
-          body: {'meetingID': roomID},
-        );
-        return res.cert;
+        try {
+          final res = await _callMeetingApi(
+            path: '/meeting/join',
+            body: {'meetingID': roomID},
+          );
+          return res.cert;
+        } catch (e) {
+          final lower = e.toString().toLowerCase();
+          final needsPassword =
+              lower.contains('password') || lower.contains('密码');
+          if (!needsPassword || !mounted) rethrow;
+          final pwd = await showDialog<({String first, String second})>(
+            context: context,
+            builder: (_) => const _TwoFieldDialog(
+              title: '输入入会密码',
+              firstHint: '请输入会议密码',
+              secondHint: '备注（可选）',
+              confirmLabel: '加入',
+            ),
+          );
+          final password = pwd?.first.trim() ?? '';
+          if (password.isEmpty) rethrow;
+          final res = await _callMeetingApi(
+            path: '/meeting/join',
+            body: {'meetingID': roomID, 'password': password},
+          );
+          return res.cert;
+        }
+      },
+      onNotice: (message) {
+        if (!mounted) return;
+        showWeChatToast(context, message);
       },
       onError: (e) {
         if (!mounted) return;
-        ScaffoldMessenger.of(context)
-          ..hideCurrentSnackBar()
-          ..showSnackBar(SnackBar(content: Text('加入会议失败: $e')));
+        showWeChatToast(context, '加入会议失败: $e');
       },
     );
     nav

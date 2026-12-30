@@ -3,6 +3,7 @@ import 'dart:async';
 import 'package:flutter/foundation.dart';
 import 'package:flutter_openim_sdk_rust/flutter_openim_sdk_rust.dart';
 import 'package:livekit_client/livekit_client.dart';
+import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
 import '../models/call_models.dart';
 import '../models/meeting_models.dart';
@@ -33,20 +34,39 @@ class MeetingController extends ChangeNotifier {
   MeetingController({
     required this.meeting,
     required this.fetchCertificate,
+    this.onNotice,
     this.onError,
   });
 
   final MeetingInfo meeting;
   final Future<CallCertificate> Function(String roomID, String userID)
       fetchCertificate;
+
+  /// Optional non-fatal notice callback (e.g. camera unavailable fallback).
+  final void Function(String message)? onNotice;
+
   final void Function(Object error)? onError;
+
+  static const Duration _toggleCooldown = Duration(milliseconds: 300);
+  final AsyncActionGuard _micToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _cameraToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _cameraSwitchGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _speakerToggleGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
+  final AsyncActionGuard _screenShareGuard =
+      AsyncActionGuard(cooldown: _toggleCooldown);
 
   Room? _room;
   EventsListener<RoomEvent>? _listener;
   Timer? _durationTimer;
+  final Stopwatch _meetingStopwatch = Stopwatch();
 
   bool _connecting = false;
   bool _connected = false;
+  bool _leaving = false;
   bool _micEnabled = true;
   bool _cameraEnabled = true;
   bool _screenShareEnabled = false;
@@ -77,13 +97,25 @@ class MeetingController extends ChangeNotifier {
   Future<void> join() async {
     if (_disposed || _connecting || _connected) return;
     _connecting = true;
+    _leaving = false;
     _safeNotify();
 
     try {
       final cert = await fetchCertificate(meeting.meetingID, _selfUserID);
       if (_disposed) return;
 
-      final room = Room();
+      final room = Room(
+        roomOptions: const RoomOptions(
+          adaptiveStream: true,
+          dynacast: true,
+          defaultCameraCaptureOptions: CameraCaptureOptions(
+            params: VideoParametersPresets.h540_169,
+          ),
+          defaultVideoPublishOptions: VideoPublishOptions(
+            simulcast: true,
+          ),
+        ),
+      );
       final listener = room.createListener();
       _room = room;
       _listener = listener;
@@ -102,8 +134,13 @@ class MeetingController extends ChangeNotifier {
           _syncParticipants();
         })
         ..on<RoomDisconnectedEvent>((_) {
+          final wasConnected = _connected;
           _connected = false;
           _durationTimer?.cancel();
+          _meetingStopwatch.stop();
+          if (wasConnected && !_leaving && !_disposed) {
+            onNotice?.call('会议连接已断开');
+          }
           _safeNotify();
         });
 
@@ -112,20 +149,28 @@ class MeetingController extends ChangeNotifier {
         cert.token,
         connectOptions: const ConnectOptions(autoSubscribe: true),
       );
-      if (_disposed) {
+      if (_disposed || _room != room) {
         await _disposeRoom();
         return;
       }
 
-      try {
-        await room.localParticipant?.setMicrophoneEnabled(_micEnabled);
-      } catch (e) {
-        debugPrint('MeetingController enable mic failed: $e');
+      if (_micEnabled) {
+        try {
+          await room.localParticipant?.setMicrophoneEnabled(true);
+        } catch (e) {
+          debugPrint('MeetingController enable mic failed: $e');
+          _micEnabled = false;
+          onNotice?.call('麦克风不可用，已静音入会');
+        }
       }
-      try {
-        await room.localParticipant?.setCameraEnabled(_cameraEnabled);
-      } catch (e) {
-        debugPrint('MeetingController enable camera failed: $e');
+      if (_cameraEnabled) {
+        try {
+          await room.localParticipant?.setCameraEnabled(true);
+        } catch (e) {
+          debugPrint('MeetingController enable camera failed: $e');
+          _cameraEnabled = false;
+          onNotice?.call('摄像头不可用，已关闭摄像头入会');
+        }
       }
       try {
         await AudioManager.instance.setSpeakerOutputPreferred(_speakerEnabled);
@@ -146,79 +191,125 @@ class MeetingController extends ChangeNotifier {
   }
 
   Future<void> leave() async {
+    _leaving = true;
     _durationTimer?.cancel();
     _durationTimer = null;
+    _meetingStopwatch
+      ..stop()
+      ..reset();
     _connected = false;
     _safeNotify();
     await _disposeRoom();
   }
 
-  Future<void> toggleMic() async {
-    final next = !_micEnabled;
-    _micEnabled = next;
-    _safeNotify();
-    try {
-      await _room?.localParticipant?.setMicrophoneEnabled(next);
-      _syncParticipants();
-    } catch (e) {
-      debugPrint('MeetingController.toggleMic failed: $e');
-    }
-  }
+  Future<void> toggleMic() => _micToggleGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !_connected) return;
+        final prev = _micEnabled;
+        final next = !prev;
+        _micEnabled = next;
+        _safeNotify();
+        try {
+          await room.localParticipant?.setMicrophoneEnabled(next);
+          if (!_disposed && _room == room && _connected) {
+            _syncParticipants();
+          }
+        } catch (e) {
+          debugPrint('MeetingController.toggleMic failed: $e');
+          if (_disposed || _room != room || !_connected) return;
+          _micEnabled = prev;
+          _safeNotify();
+          if (next) {
+            onNotice?.call('麦克风不可用，请检查权限');
+          }
+        }
+      });
 
-  Future<void> toggleCamera() async {
-    final next = !_cameraEnabled;
-    _cameraEnabled = next;
-    _safeNotify();
-    try {
-      await _room?.localParticipant?.setCameraEnabled(next);
-      _syncParticipants();
-    } catch (e) {
-      debugPrint('MeetingController.toggleCamera failed: $e');
-    }
-  }
+  Future<void> toggleCamera() => _cameraToggleGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !_connected) return;
+        final prev = _cameraEnabled;
+        final next = !prev;
+        _cameraEnabled = next;
+        _safeNotify();
+        try {
+          await room.localParticipant?.setCameraEnabled(next);
+          if (!_disposed && _room == room && _connected) {
+            _syncParticipants();
+          }
+        } catch (e) {
+          debugPrint('MeetingController.toggleCamera failed: $e');
+          if (_disposed || _room != room || !_connected) return;
+          _cameraEnabled = prev;
+          _safeNotify();
+          if (next) {
+            onNotice?.call('摄像头不可用，请检查权限或是否被占用');
+          }
+        }
+      });
 
-  Future<void> switchCamera() async {
-    final pubs = _room?.localParticipant?.videoTrackPublications ?? const [];
-    LocalVideoTrack? localTrack;
-    for (final p in pubs) {
-      if (p.track is LocalVideoTrack) {
-        localTrack = p.track as LocalVideoTrack;
-        break;
-      }
-    }
-    if (localTrack == null) return;
-    final nextFront = !_isFrontCamera;
-    try {
-      await localTrack.setCameraPosition(
-        nextFront ? CameraPosition.front : CameraPosition.back,
-      );
-      _isFrontCamera = nextFront;
-      _safeNotify();
-    } catch (e) {
-      debugPrint('MeetingController.switchCamera failed: $e');
-    }
-  }
+  Future<void> switchCamera() => _cameraSwitchGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !_connected || !_cameraEnabled) return;
+        final pubs = room.localParticipant?.videoTrackPublications ?? const [];
+        LocalVideoTrack? localTrack;
+        for (final p in pubs) {
+          if (p.track is LocalVideoTrack) {
+            localTrack = p.track as LocalVideoTrack;
+            break;
+          }
+        }
+        if (localTrack == null) return;
+        final nextFront = !_isFrontCamera;
+        try {
+          await localTrack.setCameraPosition(
+            nextFront ? CameraPosition.front : CameraPosition.back,
+          );
+          if (!_disposed && _room == room && _connected) {
+            _isFrontCamera = nextFront;
+            _safeNotify();
+          }
+        } catch (e) {
+          debugPrint('MeetingController.switchCamera failed: $e');
+          if (!_disposed && _room == room && _connected) {
+            onNotice?.call('无法切换摄像头');
+          }
+        }
+      });
 
-  Future<void> toggleSpeaker() async {
-    final next = !_speakerEnabled;
-    _speakerEnabled = next;
-    _safeNotify();
-    try {
-      await AudioManager.instance.setSpeakerOutputPreferred(next);
-    } catch (_) {}
-  }
+  Future<void> toggleSpeaker() => _speakerToggleGuard.run(() async {
+        if (_disposed || !_connected) return;
+        final prev = _speakerEnabled;
+        final next = !prev;
+        _speakerEnabled = next;
+        _safeNotify();
+        try {
+          await AudioManager.instance.setSpeakerOutputPreferred(next);
+        } catch (e) {
+          debugPrint('MeetingController.toggleSpeaker failed: $e');
+          if (_disposed || !_connected) return;
+          _speakerEnabled = prev;
+          _safeNotify();
+        }
+      });
 
-  Future<void> toggleScreenShare() async {
-    final next = !_screenShareEnabled;
-    try {
-      await _room?.localParticipant?.setScreenShareEnabled(next);
-      _screenShareEnabled = next;
-      _syncParticipants();
-    } catch (e) {
-      debugPrint('MeetingController.toggleScreenShare failed: $e');
-      onError?.call(e);
-    }
-  }
+  Future<void> toggleScreenShare() => _screenShareGuard.run(() async {
+        final room = _room;
+        if (_disposed || room == null || !_connected) return;
+        final next = !_screenShareEnabled;
+        try {
+          await room.localParticipant?.setScreenShareEnabled(next);
+          if (!_disposed && _room == room && _connected) {
+            _screenShareEnabled = next;
+            _syncParticipants();
+          }
+        } catch (e) {
+          debugPrint('MeetingController.toggleScreenShare failed: $e');
+          if (!_disposed && _room == room && _connected) {
+            onNotice?.call(next ? '无法开启屏幕共享' : '停止屏幕共享失败');
+          }
+        }
+      });
 
   void _syncParticipants() {
     final room = _room;
@@ -294,10 +385,17 @@ class MeetingController extends ChangeNotifier {
 
   void _startTimer() {
     _durationTimer?.cancel();
+    _meetingStopwatch
+      ..reset()
+      ..start();
+    _durationSeconds = 0;
     _durationTimer = Timer.periodic(const Duration(seconds: 1), (_) {
       if (_disposed) return;
-      _durationSeconds++;
-      _safeNotify();
+      final elapsed = _meetingStopwatch.elapsed.inSeconds;
+      if (elapsed != _durationSeconds) {
+        _durationSeconds = elapsed;
+        _safeNotify();
+      }
     });
   }
 
@@ -324,7 +422,11 @@ class MeetingController extends ChangeNotifier {
   @override
   void dispose() {
     _disposed = true;
+    _leaving = true;
     _durationTimer?.cancel();
+    _meetingStopwatch
+      ..stop()
+      ..reset();
     _disposeRoom();
     super.dispose();
   }

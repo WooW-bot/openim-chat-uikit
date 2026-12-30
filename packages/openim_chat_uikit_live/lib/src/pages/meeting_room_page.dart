@@ -2,6 +2,7 @@ import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:livekit_client/livekit_client.dart';
+import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
 import '../controllers/meeting_controller.dart';
 
@@ -118,12 +119,14 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
 
   @override
   Widget build(BuildContext context) {
-    return PopScope(
-      canPop: false,
-      onPopInvokedWithResult: (didPop, _) {
-        if (!didPop) _leaveAndPop();
-      },
-      child: Scaffold(
+    return AnnotatedRegion<SystemUiOverlayStyle>(
+      value: SystemUiOverlayStyle.light,
+      child: PopScope(
+        canPop: false,
+        onPopInvokedWithResult: (didPop, _) {
+          if (!didPop) _leaveAndPop();
+        },
+        child: Scaffold(
         backgroundColor: const Color(0xFF14161A),
         body: SafeArea(
           child: ListenableBuilder(
@@ -177,14 +180,11 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
                             Clipboard.setData(
                               ClipboardData(text: c.meeting.meetingID),
                             );
-                            ScaffoldMessenger.of(context)
-                              ..hideCurrentSnackBar()
-                              ..showSnackBar(
-                                const SnackBar(
-                                  content: Text('已复制会议号'),
-                                  duration: Duration(seconds: 2),
-                                ),
-                              );
+                            showWeChatToast(
+                              context,
+                              '已复制会议号',
+                              icon: Icons.check_circle_outline_rounded,
+                            );
                           },
                           icon: const Icon(
                             Icons.copy_rounded,
@@ -279,7 +279,8 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
                           icon: Icons.cameraswitch_rounded,
                           label: '翻转',
                           active: true,
-                          onTap: c.switchCamera,
+                          enabled: c.cameraEnabled,
+                          onTap: c.cameraEnabled ? c.switchCamera : null,
                         ),
                         _ControlButton(
                           icon: c.speakerEnabled
@@ -312,6 +313,7 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
           ),
         ),
       ),
+    ),
     );
   }
 }
@@ -340,7 +342,12 @@ class _ParticipantTile extends StatelessWidget {
           fit: StackFit.expand,
           children: [
           if (track != null)
-            VideoTrackRenderer(track)
+            VideoTrackRenderer(
+              track,
+              fit: participant.isScreenSharing
+                  ? VideoViewFit.contain
+                  : VideoViewFit.cover,
+            )
           else
             Container(
               color: const Color(0xFF23272F),
@@ -414,40 +421,52 @@ class _ControlButton extends StatelessWidget {
     required this.icon,
     required this.label,
     required this.active,
+    this.enabled = true,
     required this.onTap,
   });
 
   final IconData icon;
   final String label;
   final bool active;
-  final VoidCallback onTap;
+  final bool enabled;
+  final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
+    final bgColor = !enabled
+        ? Colors.white10
+        : (active ? Colors.white24 : Colors.white);
+    final fgColor = !enabled
+        ? Colors.white38
+        : (active ? Colors.white : Colors.black87);
     return Column(
       mainAxisSize: MainAxisSize.min,
       children: [
         InkResponse(
           onTap: onTap,
-          radius: 28,
+          radius: 26,
           child: Container(
-            width: 50,
-            height: 50,
+            width: 44,
+            height: 44,
             decoration: BoxDecoration(
-              color: active ? Colors.white24 : Colors.white,
+              color: bgColor,
               shape: BoxShape.circle,
             ),
             child: Icon(
               icon,
-              color: active ? Colors.white : Colors.black87,
-              size: 23,
+              color: fgColor,
+              size: 21,
             ),
           ),
         ),
         const SizedBox(height: 6),
         Text(
           label,
-          style: const TextStyle(color: Colors.white70, fontSize: 11),
+          maxLines: 1,
+          style: TextStyle(
+            color: enabled ? Colors.white70 : Colors.white38,
+            fontSize: 10,
+          ),
         ),
       ],
     );
