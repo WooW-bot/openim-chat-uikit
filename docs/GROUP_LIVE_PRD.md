@@ -10,7 +10,7 @@
 - **群专属**：视频会议与语音房仅挂在群聊下，不提供首页全局大厅、不提供跨群分享、不设房间密码。
 - **首页入口收敛**：消息页右上角 `+` 菜单仅保留 `创建群聊`、`添加好友/群`、`扫一扫`；通讯录「添加」页不展示会议/语音房入口。
 - **1 步直达开房**：点击群内「发起群语音房」或「发起群视频会议」后，直接使用**群名称**、`password: ""` 直接创建并进房，不弹主题/密码表单。
-- **不自动发消息卡片**：创建房间时不在群聊流自动发送大卡片，保持聊天流干净，避免留下“已结束但看似可点击”的历史卡片。
+- **不自动发大卡片**：创建房间时不在群聊流自动发送 `903` 大卡片；仅在房间**发起（`start`）/结束（`end`）**时发送居中灰字提示（`customType: 905`，`unreadCount: false`），不发加入/离开提示，保持聊天流干净。
 
 ---
 
@@ -18,8 +18,8 @@
 
 | 位置 | 展示规则 | 交互 |
 |---|---|---|
-| 群聊顶部（标题栏下方） | 存在进行中房间时展示吸顶横幅：`正在进行语音房/视频会议：{title}` + `加入` | 点击直接加入；通过 `customType: 904` 在线信令实时同步（60 秒低频兜底），房间结束自动隐藏 |
-| 会话列表群行 | 群标题右侧展示胶囊角标：语音房（绿色 `#07C160` `语音房`）、视频会议（蓝色 `#10AEFF` `会议中`） | 点击角标**一键直接进房**；点击行其余区域打开群聊；通过 `customType: 904` 在线信令实时同步（60 秒低频兜底），结束后自动消失 |
+| 群聊顶部（标题栏下方） | 存在进行中房间时展示吸顶横幅：`正在进行语音房 · N 人` / `正在进行视频会议 · N 人` + `加入` | 点击直接加入；通过 `904`（纯在线信令，携带 `participantCount`）+ `905`（`start`/`end` 灰字消息）实时同步，房间结束自动隐藏 |
+| 会话列表群行 | 群标题右侧展示胶囊角标：语音房（绿色 `#07C160` `语音房 N`）、视频会议（蓝色 `#10AEFF` `会议中 N`） | 点击角标**一键直接进房**；点击行其余区域打开群聊；通过 `904`（`onlineOnlyMessages`）+ `905`（`newMessages`）实时同步，结束后自动消失 |
 | 群聊 `+` 操作菜单 | 固定展示「发起群语音房」「发起群视频会议」 | 按第 3 节权限与第 4 节互斥规则执行 |
 | 房间右上角 | 不提供跨群分享按钮 | 避免 B 群出现 A 群卡片、破坏群边界 |
 
@@ -49,8 +49,9 @@ OpenIM 群角色：`100` = 群主，`60` = 管理员，`20` = 普通成员。
    - 普通成员发起时若群内已有房间，提示 `当前群正在进行语音房/视频会议，请直接加入`。
    - 群主/管理员发起时若群内已有房间，弹窗确认 **`结束并开启`**，携带 `forceReplace: true` 接管替换。
 3. **原子替换顺序**：服务端 `CreateMeeting` 先完成权限与非替换冲突校验 → 调用 LiveKit 获取新房间 token → **仅在 token 成功后**加锁将旧房间置 `ended` 并写入新房间，避免 token 失败误关旧房间。
-4. **被结束/替换自动退出**：收到 `customType: 904`（`status == "ended"`）在线信令时立刻提示「该语音房已结束」/「该会议已结束」、断开 LiveKit 并精确移除当前路由；另保留 60 秒低频 `/meeting/info` 兜底。
-5. **1v1 通话互锁**：用户当前处于 1v1 通话中（`_callCtrl.isBusy`）时，禁止进入群语音房或群视频会议，提示 `当前正在通话中，请先结束通话`。
+4. **被结束/替换自动退出**：收到 `customType: 905`（`event == "end"`）消息时立刻提示「该语音房已结束」/「该会议已结束」、断开 LiveKit 并精确移除当前路由；另保留 `904` 兼容及 60 秒低频 `/meeting/info` 兜底。
+5. **未读数策略**：遵循官方 OpenIM 机制（`905` 标记 `unreadCount: false`，实时接收不加红点、无提示音；全量同步校准按服务端 `maxSeq - hasReadSeq` 计算）。
+6. **1v1 通话互锁**：用户当前处于 1v1 通话中（`_callCtrl.isBusy`）时，禁止进入群语音房或群视频会议，提示 `当前正在通话中，请先结束通话`。
 
 ---
 
@@ -74,11 +75,12 @@ OpenIM 群角色：`100` = 群主，`60` = 管理员，`20` = 普通成员。
 
 | 接口 | 关键字段与校验 |
 |---|---|
-| `POST /meeting/create` | 入参：`title`、`kind`（`meeting`/`voice_room`）、`groupID`、`password`、`accessType`、`forceReplace`；校验群成员身份、角色权限、50 人门槛、同群互斥；先取 token 再原子写库，并向群推送 `customType: 904` 在线信令 |
-| `POST /meeting/join` | 入参：`meetingID`、`password`；若为群房间，校验调用者为该群成员 |
-| `POST /meeting/info` | 入参：`meetingID`；返回房间信息与 `status`（`ongoing`/`ended`） |
-| `POST /meeting/list` | 入参：可选 `kind`、`groupID`；返回进行中的房间列表（倒序） |
-| `POST /meeting/end` | 入参：`meetingID`；仅主持人或该群群主/管理员可结束，并向群推送 `customType: 904`（`ended`）在线信令 |
+| `POST /meeting/create` | 入参：`title`、`kind`（`meeting`/`voice_room`）、`groupID`、`password`、`accessType`、`forceReplace`；校验群成员身份、角色权限、50 人门槛、同群互斥；先取 token 再原子写库，写入初始 `participants` 并发送 `904`（`participantCount: 1`）+ `905`（`start`） |
+| `POST /meeting/join` | 入参：`meetingID`、`password`；校验群成员身份，将用户加入 `participants` 并发送 `904`（最新 `participantCount`，不发 `join` 灰字） |
+| `POST /meeting/leave` | 入参：`meetingID`；校验群成员身份，从 `participants` 移除并发送 `904`（若最后一人离开则自动置 `ended` 并补发 `905` `end`） |
+| `POST /meeting/info` | 入参：`meetingID`；返回房间信息、`participantCount` 与 `status`（`ongoing`/`ended`） |
+| `POST /meeting/list` | 入参：可选 `kind`、`groupID`；返回进行中的房间列表（含 `participantCount`，倒序） |
+| `POST /meeting/end` | 入参：`meetingID`；仅主持人或该群群主/管理员可结束，清空 `participants` 并发送 `904`（`ended`）+ `905`（`end`） |
 
 ---
 

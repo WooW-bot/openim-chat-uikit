@@ -13,12 +13,16 @@ class VoiceRoomPage extends StatefulWidget {
     super.key,
     required this.controller,
     this.onShareRoom,
+    this.onMinimize,
   });
 
   final VoiceRoomController controller;
 
   /// Optional handler to share the voice room invitation card (`customType: 903`).
   final void Function(VoiceRoomController controller)? onShareRoom;
+
+  /// Optional callback to collapse the voice room into a draggable floating pill.
+  final VoidCallback? onMinimize;
 
   @override
   State<VoiceRoomPage> createState() => _VoiceRoomPageState();
@@ -144,9 +148,10 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
   }
 
   void _showAudienceSheet(VoiceRoomController c) {
+    final palette = _VoiceRoomColors.of(context);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF1E222A),
+      backgroundColor: palette.sheetBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
       ),
@@ -163,19 +168,22 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                   padding: const EdgeInsets.all(16),
                   child: Text(
                     '台下听众 (${audience.length})',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: palette.primaryText,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
                 if (audience.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 32),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 32),
                     child: Text(
                       '暂无听众',
-                      style: TextStyle(color: Colors.white54, fontSize: 14),
+                      style: TextStyle(
+                        color: palette.tertiaryText,
+                        fontSize: 14,
+                      ),
                     ),
                   )
                 else
@@ -198,13 +206,15 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             size: 40,
                             radius: 20,
                             placeholder: ColoredBox(
-                              color: const Color(0xFF3A4150),
+                              color: palette.avatarPlaceholderBg,
                               child: Center(
                                 child: Text(
                                   p.name.isNotEmpty
                                       ? p.name.characters.first
                                       : '?',
-                                  style: const TextStyle(color: Colors.white),
+                                  style: TextStyle(
+                                    color: palette.avatarPlaceholderText,
+                                  ),
                                 ),
                               ),
                             ),
@@ -213,7 +223,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             p.isLocal ? '${p.name}(我)' : p.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white),
+                            style: TextStyle(color: palette.primaryText),
                           ),
                           trailing: p.handRaised
                               ? Container(
@@ -226,10 +236,10 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                         .withValues(alpha: 0.2),
                                     borderRadius: BorderRadius.circular(10),
                                   ),
-                                  child: const Text(
+                                  child: Text(
                                     '举手中',
                                     style: TextStyle(
-                                      color: Color(0xFFF5B041),
+                                      color: palette.hostAccent,
                                       fontSize: 11,
                                       fontWeight: FontWeight.w500,
                                     ),
@@ -249,9 +259,10 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
   }
 
   void _showHandsSheet(VoiceRoomController c) {
+    final palette = _VoiceRoomColors.of(context);
     showModalBottomSheet<void>(
       context: context,
-      backgroundColor: const Color(0xFF1E222A),
+      backgroundColor: palette.sheetBg,
       shape: const RoundedRectangleBorder(
         borderRadius: BorderRadius.vertical(top: Radius.circular(14)),
       ),
@@ -268,19 +279,22 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                   padding: const EdgeInsets.all(16),
                   child: Text(
                     '举手申请 (${hands.length})',
-                    style: const TextStyle(
-                      color: Colors.white,
+                    style: TextStyle(
+                      color: palette.primaryText,
                       fontSize: 16,
                       fontWeight: FontWeight.w600,
                     ),
                   ),
                 ),
                 if (hands.isEmpty)
-                  const Padding(
-                    padding: EdgeInsets.only(bottom: 32),
+                  Padding(
+                    padding: const EdgeInsets.only(bottom: 32),
                     child: Text(
                       '暂无上麦申请',
-                      style: TextStyle(color: Colors.white54, fontSize: 14),
+                      style: TextStyle(
+                        color: palette.tertiaryText,
+                        fontSize: 14,
+                      ),
                     ),
                   )
                 else
@@ -297,13 +311,15 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             size: 40,
                             radius: 20,
                             placeholder: ColoredBox(
-                              color: const Color(0xFF3A4150),
+                              color: palette.avatarPlaceholderBg,
                               child: Center(
                                 child: Text(
                                   p.name.isNotEmpty
                                       ? p.name.characters.first
                                       : '?',
-                                  style: const TextStyle(color: Colors.white),
+                                  style: TextStyle(
+                                    color: palette.avatarPlaceholderText,
+                                  ),
                                 ),
                               ),
                             ),
@@ -312,16 +328,18 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             p.name,
                             maxLines: 1,
                             overflow: TextOverflow.ellipsis,
-                            style: const TextStyle(color: Colors.white),
+                            style: TextStyle(color: palette.primaryText),
                           ),
                           trailing: Row(
                             mainAxisSize: MainAxisSize.min,
                             children: [
                               TextButton(
                                 onPressed: () => c.rejectRaiseHand(p.identity),
-                                child: const Text(
+                                child: Text(
                                   '拒绝',
-                                  style: TextStyle(color: Colors.white60),
+                                  style: TextStyle(
+                                    color: palette.secondaryText,
+                                  ),
                                 ),
                               ),
                               TextButton(
@@ -347,16 +365,30 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
 
   @override
   Widget build(BuildContext context) {
+    final palette = _VoiceRoomColors.of(context);
     return AnnotatedRegion<SystemUiOverlayStyle>(
-      value: SystemUiOverlayStyle.light,
+      value: palette.isDark
+          ? SystemUiOverlayStyle.light
+          : SystemUiOverlayStyle.dark,
       child: PopScope(
         canPop: false,
         onPopInvokedWithResult: (didPop, _) {
           if (!didPop) _leaveAndPop();
         },
         child: Scaffold(
-          backgroundColor: const Color(0xFF14161A),
-          body: SafeArea(
+          backgroundColor: palette.bgBottom,
+          body: GestureDetector(
+            behavior: HitTestBehavior.translucent,
+            onTap: () => FocusScope.of(context).unfocus(),
+            child: DecoratedBox(
+              decoration: BoxDecoration(
+                gradient: LinearGradient(
+                  begin: Alignment.topCenter,
+                  end: Alignment.bottomCenter,
+                  colors: [palette.bgTop, palette.bgBottom],
+                ),
+              ),
+              child: SafeArea(
             child: ListenableBuilder(
               listenable: widget.controller,
               builder: (context, _) {
@@ -374,6 +406,23 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                       ),
                       child: Row(
                         children: [
+                          if (widget.onMinimize != null)
+                            IconButton(
+                              tooltip: '收起',
+                              padding: EdgeInsets.zero,
+                              constraints: const BoxConstraints(
+                                minWidth: 36,
+                                minHeight: 36,
+                              ),
+                              onPressed: widget.onMinimize,
+                              icon: Icon(
+                                Icons.close_fullscreen_rounded,
+                                color: palette.primaryText,
+                                size: 20,
+                              ),
+                            ),
+                          if (widget.onMinimize != null)
+                            const SizedBox(width: 4),
                           Expanded(
                             child: Column(
                               crossAxisAlignment: CrossAxisAlignment.start,
@@ -382,8 +431,8 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   c.roomInfo.title,
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
-                                  style: const TextStyle(
-                                    color: Colors.white,
+                                  style: TextStyle(
+                                    color: palette.primaryText,
                                     fontSize: 16,
                                     fontWeight: FontWeight.w600,
                                   ),
@@ -396,7 +445,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   maxLines: 1,
                                   overflow: TextOverflow.ellipsis,
                                   style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.7),
+                                    color: palette.secondaryText,
                                     fontSize: 12,
                                     fontFeatures: const [
                                       FontFeature.tabularFigures(),
@@ -418,9 +467,9 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                 icon: Icons.check_circle_outline_rounded,
                               );
                             },
-                            icon: const Icon(
+                            icon: Icon(
                               Icons.copy_rounded,
-                              color: Colors.white70,
+                              color: palette.secondaryText,
                               size: 18,
                             ),
                           ),
@@ -428,17 +477,17 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                             IconButton(
                               tooltip: '邀请好友/群',
                               onPressed: () => widget.onShareRoom!(c),
-                              icon: const Icon(
+                              icon: Icon(
                                 Icons.share_outlined,
-                                color: Colors.white70,
+                                color: palette.secondaryText,
                                 size: 19,
                               ),
                             ),
                           if (c.isConnecting)
-                            const Padding(
-                              padding: EdgeInsets.only(right: 8),
+                            Padding(
+                              padding: const EdgeInsets.only(right: 8),
                               child: CupertinoActivityIndicator(
-                                color: Colors.white,
+                                color: palette.primaryText,
                                 radius: 8,
                               ),
                             ),
@@ -475,7 +524,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                 Text(
                                   '麦上发言 (${onStage.length})',
                                   style: TextStyle(
-                                    color: Colors.white.withValues(alpha: 0.75),
+                                    color: palette.secondaryText,
                                     fontSize: 13,
                                     fontWeight: FontWeight.w500,
                                   ),
@@ -490,8 +539,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                         vertical: 4,
                                       ),
                                       decoration: BoxDecoration(
-                                        color:
-                                            Colors.white.withValues(alpha: 0.08),
+                                        color: palette.chipBg,
                                         borderRadius: BorderRadius.circular(12),
                                       ),
                                       child: Row(
@@ -500,23 +548,20 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                           Icon(
                                             Icons.headphones_rounded,
                                             size: 12,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.75),
+                                            color: palette.secondaryText,
                                           ),
                                           const SizedBox(width: 4),
                                           Text(
                                             '听众 ${audience.length}',
                                             style: TextStyle(
-                                              color: Colors.white
-                                                  .withValues(alpha: 0.8),
+                                              color: palette.primaryText,
                                               fontSize: 11.5,
                                             ),
                                           ),
                                           Icon(
                                             Icons.chevron_right_rounded,
                                             size: 14,
-                                            color: Colors.white
-                                                .withValues(alpha: 0.55),
+                                            color: palette.tertiaryText,
                                           ),
                                         ],
                                       ),
@@ -532,8 +577,8 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                       const EdgeInsets.symmetric(vertical: 20),
                                   child: Text(
                                     c.isConnecting ? '连接语音房中...' : '等待房主上麦',
-                                    style: const TextStyle(
-                                      color: Colors.white54,
+                                    style: TextStyle(
+                                      color: palette.tertiaryText,
                                       fontSize: 14,
                                     ),
                                   ),
@@ -555,6 +600,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   final p = onStage[i];
                                   return _SeatTile(
                                     participant: p,
+                                    palette: palette,
                                     onTap: () => _onTapParticipant(c, p),
                                   );
                                 },
@@ -563,10 +609,10 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                         ),
                       ),
                     ),
-                    const Divider(
+                    Divider(
                       height: 1,
                       thickness: 0.5,
-                      color: Colors.white10,
+                      color: palette.divider,
                       indent: 16,
                       endIndent: 16,
                     ),
@@ -574,11 +620,11 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                       child: Padding(
                         padding: const EdgeInsets.symmetric(horizontal: 14),
                         child: c.chatMessages.isEmpty
-                            ? const Center(
+                            ? Center(
                                 child: Text(
                                   '公屏暂无消息，在下方输入即可发言',
                                   style: TextStyle(
-                                    color: Colors.white38,
+                                    color: palette.tertiaryText,
                                     fontSize: 12.5,
                                   ),
                                 ),
@@ -617,8 +663,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                           vertical: 5,
                                         ),
                                         decoration: BoxDecoration(
-                                          color: Colors.white
-                                              .withValues(alpha: 0.06),
+                                          color: palette.bubbleBg,
                                           borderRadius:
                                               BorderRadius.circular(10),
                                         ),
@@ -652,11 +697,11 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                                           BorderRadius.circular(
                                                               3),
                                                     ),
-                                                    child: const Text(
+                                                    child: Text(
                                                       '房主',
                                                       style: TextStyle(
                                                         color:
-                                                            Color(0xFFF5B041),
+                                                            palette.hostAccent,
                                                         fontSize: 10,
                                                         fontWeight:
                                                             FontWeight.w500,
@@ -670,17 +715,15 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                                   color: msg.isSelf
                                                       ? const Color(0xFF07C160)
                                                       : (msg.isHost
-                                                          ? const Color(
-                                                              0xFFF5B041)
-                                                          : Colors
-                                                              .lightBlueAccent),
+                                                          ? palette.hostAccent
+                                                          : palette.peerAccent),
                                                   fontWeight: FontWeight.w500,
                                                 ),
                                               ),
                                               TextSpan(
                                                 text: msg.text,
-                                                style: const TextStyle(
-                                                  color: Colors.white,
+                                                style: TextStyle(
+                                                  color: palette.primaryText,
                                                 ),
                                               ),
                                             ],
@@ -695,10 +738,10 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                     ),
                     Container(
                       padding: const EdgeInsets.fromLTRB(12, 8, 12, 12),
-                      decoration: const BoxDecoration(
-                        color: Color(0xFF1A1D23),
+                      decoration: BoxDecoration(
+                        color: palette.bottomBarBg,
                         border: Border(
-                          top: BorderSide(color: Colors.white10, width: 0.5),
+                          top: BorderSide(color: palette.divider, width: 0.5),
                         ),
                       ),
                       child: Row(
@@ -709,19 +752,19 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                               focusNode: _chatFocus,
                               textInputAction: TextInputAction.send,
                               maxLength: 200,
-                              style: const TextStyle(
-                                color: Colors.white,
+                              style: TextStyle(
+                                color: palette.primaryText,
                                 fontSize: 14,
                               ),
                               decoration: InputDecoration(
                                 counterText: '',
                                 hintText: '说点什么…',
-                                hintStyle: const TextStyle(
-                                  color: Colors.white38,
+                                hintStyle: TextStyle(
+                                  color: palette.tertiaryText,
                                   fontSize: 13.5,
                                 ),
                                 filled: true,
-                                fillColor: Colors.white10,
+                                fillColor: palette.inputBg,
                                 isDense: true,
                                 contentPadding: const EdgeInsets.symmetric(
                                   horizontal: 14,
@@ -769,12 +812,14 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                     ? Icons.mic_rounded
                                     : Icons.mic_off_rounded,
                                 active: c.micEnabled,
+                                palette: palette,
                                 onTap: c.toggleMic,
                               )
                             else
                               _CompactVoiceIconButton(
                                 icon: Icons.pan_tool_rounded,
                                 active: !c.handRaised,
+                                palette: palette,
                                 onTap: c.toggleRaiseHand,
                               ),
                             const SizedBox(width: 8),
@@ -783,6 +828,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                   ? Icons.volume_up_rounded
                                   : Icons.hearing_rounded,
                               active: c.speakerEnabled,
+                              palette: palette,
                               onTap: c.toggleSpeaker,
                             ),
                             if (c.isHost) ...[
@@ -791,6 +837,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                                 icon: Icons.pan_tool_outlined,
                                 active: handsCount == 0,
                                 badgeCount: handsCount,
+                                palette: palette,
                                 onTap: () => _showHandsSheet(c),
                               ),
                             ] else if (c.isSpeaker) ...[
@@ -798,6 +845,7 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
                               _CompactVoiceIconButton(
                                 icon: Icons.arrow_downward_rounded,
                                 active: true,
+                                palette: palette,
                                 onTap: c.stepDown,
                               ),
                             ],
@@ -810,8 +858,110 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
               },
             ),
           ),
+          ),
+          ),
         ),
       ),
+    );
+  }
+}
+
+class _VoiceRoomColors {
+  const _VoiceRoomColors({
+    required this.isDark,
+    required this.bgTop,
+    required this.bgBottom,
+    required this.sheetBg,
+    required this.bottomBarBg,
+    required this.primaryText,
+    required this.secondaryText,
+    required this.tertiaryText,
+    required this.divider,
+    required this.chipBg,
+    required this.bubbleBg,
+    required this.inputBg,
+    required this.btnBg,
+    required this.btnIcon,
+    required this.btnActiveBg,
+    required this.btnActiveIcon,
+    required this.avatarPlaceholderBg,
+    required this.avatarPlaceholderText,
+    required this.hostAvatarPlaceholderBg,
+    required this.hostAccent,
+    required this.peerAccent,
+  });
+
+  final bool isDark;
+  final Color bgTop;
+  final Color bgBottom;
+  final Color sheetBg;
+  final Color bottomBarBg;
+  final Color primaryText;
+  final Color secondaryText;
+  final Color tertiaryText;
+  final Color divider;
+  final Color chipBg;
+  final Color bubbleBg;
+  final Color inputBg;
+  final Color btnBg;
+  final Color btnIcon;
+  final Color btnActiveBg;
+  final Color btnActiveIcon;
+  final Color avatarPlaceholderBg;
+  final Color avatarPlaceholderText;
+  final Color hostAvatarPlaceholderBg;
+  final Color hostAccent;
+  final Color peerAccent;
+
+  static _VoiceRoomColors of(BuildContext context) {
+    final isDark = Theme.of(context).brightness == Brightness.dark;
+    if (isDark) {
+      return const _VoiceRoomColors(
+        isDark: true,
+        bgTop: Color(0xFF172126),
+        bgBottom: Color(0xFF0E1418),
+        sheetBg: Color(0xFF1B242B),
+        bottomBarBg: Color(0xFF121A20),
+        primaryText: Colors.white,
+        secondaryText: Color(0xB3FFFFFF),
+        tertiaryText: Color(0x73FFFFFF),
+        divider: Color(0x1AFFFFFF),
+        chipBg: Color(0x14FFFFFF),
+        bubbleBg: Color(0x12FFFFFF),
+        inputBg: Color(0x1AFFFFFF),
+        btnBg: Color(0x1FFFFFFF),
+        btnIcon: Colors.white,
+        btnActiveBg: Colors.white,
+        btnActiveIcon: Colors.black87,
+        avatarPlaceholderBg: Color(0xFF2E3B46),
+        avatarPlaceholderText: Colors.white,
+        hostAvatarPlaceholderBg: Color(0xFF4C3B22),
+        hostAccent: Color(0xFFF5B041),
+        peerAccent: Color(0xFF64B5F6),
+      );
+    }
+    return const _VoiceRoomColors(
+      isDark: false,
+      bgTop: Color(0xFFF8FAF8),
+      bgBottom: Color(0xFFE8F5ED),
+      sheetBg: Colors.white,
+      bottomBarBg: Color(0xD9FFFFFF),
+      primaryText: Color(0xFF1A1A1A),
+      secondaryText: Color(0xFF5C6660),
+      tertiaryText: Color(0xFF8C9690),
+      divider: Color(0x14000000),
+      chipBg: Color(0xFFFFFFFF),
+      bubbleBg: Color(0xCCFFFFFF),
+      inputBg: Color(0xFFF1F3F2),
+      btnBg: Color(0xFFFFFFFF),
+      btnIcon: Color(0xFF1A1A1A),
+      btnActiveBg: Color(0xFF1A1A1A),
+      btnActiveIcon: Colors.white,
+      avatarPlaceholderBg: Color(0xFFDDE7E0),
+      avatarPlaceholderText: Color(0xFF2E4D3A),
+      hostAvatarPlaceholderBg: Color(0xFFFCE9C8),
+      hostAccent: Color(0xFFD48806),
+      peerAccent: Color(0xFF1677B3),
     );
   }
 }
@@ -819,10 +969,12 @@ class _VoiceRoomPageState extends State<VoiceRoomPage> {
 class _SeatTile extends StatelessWidget {
   const _SeatTile({
     required this.participant,
+    required this.palette,
     required this.onTap,
   });
 
   final VoiceRoomParticipant participant;
+  final _VoiceRoomColors palette;
   final VoidCallback onTap;
 
   static const double _avatarRadius = 24.0;
@@ -834,7 +986,7 @@ class _SeatTile extends StatelessWidget {
     final isHost = participant.role == VoiceRoomRole.host;
     final ringColor = participant.isSpeaking
         ? const Color(0xFF07C160)
-        : (isHost ? const Color(0xFFF5B041) : Colors.transparent);
+        : (isHost ? palette.hostAccent : Colors.transparent);
 
     return GestureDetector(
       onTap: onTap,
@@ -858,13 +1010,15 @@ class _SeatTile extends StatelessWidget {
                   radius: _avatarRadius,
                   placeholder: ColoredBox(
                     color: isHost
-                        ? const Color(0xFF4C3B22)
-                        : const Color(0xFF323846),
+                        ? palette.hostAvatarPlaceholderBg
+                        : palette.avatarPlaceholderBg,
                     child: Center(
                       child: Text(
                         name.isNotEmpty ? name.characters.first : '?',
-                        style: const TextStyle(
-                          color: Colors.white,
+                        style: TextStyle(
+                          color: isHost
+                              ? palette.hostAccent
+                              : palette.avatarPlaceholderText,
                           fontSize: 18,
                           fontWeight: FontWeight.w500,
                         ),
@@ -918,15 +1072,15 @@ class _SeatTile extends StatelessWidget {
             overflow: TextOverflow.ellipsis,
             textAlign: TextAlign.center,
             style: TextStyle(
-              color: Colors.white.withValues(alpha: 0.9),
+              color: palette.primaryText,
               fontSize: 12,
             ),
           ),
           if (isHost)
-            const Text(
+            Text(
               '房主',
               style: TextStyle(
-                color: Color(0xFFF5B041),
+                color: palette.hostAccent,
                 fontSize: 10,
                 fontWeight: FontWeight.w500,
               ),
@@ -941,12 +1095,14 @@ class _CompactVoiceIconButton extends StatelessWidget {
   const _CompactVoiceIconButton({
     required this.icon,
     required this.active,
+    required this.palette,
     required this.onTap,
     this.badgeCount = 0,
   });
 
   final IconData icon;
   final bool active;
+  final _VoiceRoomColors palette;
   final VoidCallback onTap;
   final int badgeCount;
 
@@ -962,12 +1118,12 @@ class _CompactVoiceIconButton extends StatelessWidget {
             width: 38,
             height: 38,
             decoration: BoxDecoration(
-              color: active ? Colors.white12 : Colors.white,
+              color: active ? palette.btnBg : palette.btnActiveBg,
               shape: BoxShape.circle,
             ),
             child: Icon(
               icon,
-              color: active ? Colors.white : Colors.black87,
+              color: active ? palette.btnIcon : palette.btnActiveIcon,
               size: 19,
             ),
           ),

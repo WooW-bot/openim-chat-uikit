@@ -45,6 +45,7 @@ class UIKitNotificationHandler {
     final type = msg.contentType ?? 0;
     if (type == MessageType.typing) return;
     if (MessageFormatter.parseGroupLiveSignal(msg) != null) return;
+    if (MessageFormatter.parseGroupLiveTip(msg) != null) return;
     if (type >= MessageType.notificationBegin &&
         type != MessageType.oaNotification) {
       return;

@@ -451,7 +451,7 @@ class _LoginPageState extends State<LoginPage>
                         ),
                         const SizedBox(height: 16),
                         Text(
-                          '欢迎使用 PayIM',
+                          '欢迎使用 PaiChat',
                           style: TextStyle(
                             fontSize: 20,
                             fontWeight: FontWeight.w600,

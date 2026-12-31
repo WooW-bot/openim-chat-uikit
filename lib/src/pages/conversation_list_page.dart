@@ -28,8 +28,10 @@ class ConversationListPage extends StatefulWidget {
     this.onScanTap,
     this.statusBannerText,
     this.statusBannerIsError = true,
+    this.onTapStatusBanner,
     this.autoLoad = true,
     this.liveGroupRooms = const {},
+    this.liveGroupRoomCounts = const {},
     this.onTapLiveGroupRoom,
     this.emptyBuilder,
   });
@@ -52,10 +54,14 @@ class ConversationListPage extends StatefulWidget {
   /// When `false`, renders [statusBannerText] with calm neutral styling
   /// instead of the red error bar.
   final bool statusBannerIsError;
+  /// Optional callback invoked when the user taps the status banner.
+  final VoidCallback? onTapStatusBanner;
   /// Whether to trigger [controller.load] automatically in `initState`.
   final bool autoLoad;
   /// Map of `groupID` to active room kind (`'voice_room'` or `'meeting'`).
   final Map<String, String> liveGroupRooms;
+  /// Map of `groupID` to active room participant count.
+  final Map<String, int> liveGroupRoomCounts;
   /// Invoked when the user taps the quick-join pill on a group row.
   final void Function(ConversationInfo info, String kind)? onTapLiveGroupRoom;
   final WidgetBuilder? emptyBuilder;
@@ -344,38 +350,50 @@ class _ConversationListPageState extends State<ConversationListPage> {
           if (widget.showSearchBar) _buildSearchBar(theme),
           if (widget.statusBannerText != null &&
               widget.statusBannerText!.isNotEmpty)
-            Container(
-              width: double.infinity,
-              color: widget.statusBannerIsError
-                  ? theme.dangerColor.withValues(alpha: 0.12)
-                  : theme.surfaceColor,
-              padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
-              child: Row(
-                children: [
-                  if (widget.statusBannerIsError)
-                    Icon(
-                      Icons.error_outline_rounded,
-                      size: 16,
-                      color: theme.dangerColor,
-                    )
-                  else
-                    CupertinoActivityIndicator(
-                      radius: 7,
-                      color: theme.secondaryTextColor,
-                    ),
-                  const SizedBox(width: 8),
-                  Expanded(
-                    child: Text(
-                      widget.statusBannerText!,
-                      style: TextStyle(
-                        color: widget.statusBannerIsError
-                            ? theme.dangerColor
-                            : theme.secondaryTextColor,
-                        fontSize: 13,
+            GestureDetector(
+              onTap: widget.onTapStatusBanner,
+              behavior: HitTestBehavior.opaque,
+              child: Container(
+                width: double.infinity,
+                color: widget.statusBannerIsError
+                    ? theme.dangerColor.withValues(alpha: 0.12)
+                    : theme.surfaceColor,
+                padding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 7),
+                child: Row(
+                  children: [
+                    if (widget.statusBannerIsError)
+                      Icon(
+                        Icons.error_outline_rounded,
+                        size: 16,
+                        color: theme.dangerColor,
+                      )
+                    else
+                      CupertinoActivityIndicator(
+                        radius: 7,
+                        color: theme.secondaryTextColor,
+                      ),
+                    const SizedBox(width: 8),
+                    Expanded(
+                      child: Text(
+                        widget.statusBannerText!,
+                        style: TextStyle(
+                          color: widget.statusBannerIsError
+                              ? theme.dangerColor
+                              : theme.secondaryTextColor,
+                          fontSize: 13,
+                        ),
                       ),
                     ),
-                  ),
-                ],
+                    if (widget.statusBannerIsError &&
+                        widget.onTapStatusBanner != null)
+                      Icon(
+                        Icons.refresh_rounded,
+                        size: 16,
+                        color: theme.dangerColor,
+                      ),
+                  ],
+                ),
               ),
             ),
           Expanded(
@@ -429,12 +447,16 @@ class _ConversationListPageState extends State<ConversationListPage> {
                       final liveKind = item.isGroupChat && item.groupID != null
                           ? widget.liveGroupRooms[item.groupID!]
                           : null;
+                      final liveCount = item.isGroupChat && item.groupID != null
+                          ? (widget.liveGroupRoomCounts[item.groupID!] ?? 0)
+                          : 0;
                       return _SwipeableConversationTile(
                         key: ValueKey(item.conversationID),
                         info: item,
                         theme: theme,
                         isOpen: isOpen,
                         liveRoomKind: liveKind,
+                        liveRoomCount: liveCount,
                         onTapLiveRoom: liveKind != null &&
                                 widget.onTapLiveGroupRoom != null
                             ? () {
@@ -562,6 +584,7 @@ class _SwipeableConversationTile extends StatefulWidget {
     required this.onMarkRead,
     required this.onDelete,
     this.liveRoomKind,
+    this.liveRoomCount = 0,
     this.onTapLiveRoom,
   });
 
@@ -574,6 +597,7 @@ class _SwipeableConversationTile extends StatefulWidget {
   final VoidCallback onMarkRead;
   final VoidCallback onDelete;
   final String? liveRoomKind;
+  final int liveRoomCount;
   final VoidCallback? onTapLiveRoom;
 
   @override
@@ -666,6 +690,7 @@ class _SwipeableConversationTileState
                 theme: widget.theme,
                 onTap: widget.onTap,
                 liveRoomKind: widget.liveRoomKind,
+                liveRoomCount: widget.liveRoomCount,
                 onTapLiveRoom: widget.onTapLiveRoom,
               ),
             ),
@@ -707,6 +732,7 @@ class _ConversationTile extends StatelessWidget {
     required this.theme,
     this.onTap,
     this.liveRoomKind,
+    this.liveRoomCount = 0,
     this.onTapLiveRoom,
   });
 
@@ -714,6 +740,7 @@ class _ConversationTile extends StatelessWidget {
   final ChatThemeData theme;
   final VoidCallback? onTap;
   final String? liveRoomKind;
+  final int liveRoomCount;
   final VoidCallback? onTapLiveRoom;
 
   @override
@@ -816,6 +843,7 @@ class _ConversationTile extends StatelessWidget {
                                   const SizedBox(width: 6),
                                   _LiveGroupRoomBadge(
                                     kind: liveRoomKind!,
+                                    participantCount: liveRoomCount,
                                     onTap: onTapLiveRoom,
                                   ),
                                 ],
@@ -927,15 +955,19 @@ class _ConversationTile extends StatelessWidget {
 class _LiveGroupRoomBadge extends StatelessWidget {
   const _LiveGroupRoomBadge({
     required this.kind,
+    this.participantCount = 0,
     this.onTap,
   });
 
   final String kind;
+  final int participantCount;
   final VoidCallback? onTap;
 
   @override
   Widget build(BuildContext context) {
     final isVoice = kind == 'voice_room';
+    final baseLabel = isVoice ? '语音房' : '会议中';
+    final label = participantCount > 0 ? '$baseLabel $participantCount' : baseLabel;
     final color = isVoice ? const Color(0xFF07C160) : const Color(0xFF10AEFF);
     return GestureDetector(
       onTap: onTap,
@@ -958,7 +990,7 @@ class _LiveGroupRoomBadge extends StatelessWidget {
             ),
             const SizedBox(width: 3),
             Text(
-              isVoice ? '语音房' : '会议中',
+              label,
               style: TextStyle(
                 color: color,
                 fontSize: 10.5,

@@ -8,3 +8,4 @@ export 'src/pages/call_page.dart';
 export 'src/pages/meeting_room_page.dart';
 export 'src/pages/voice_room_page.dart';
 export 'src/widgets/call_floating_window.dart';
+export 'src/widgets/voice_room_floating_window.dart';

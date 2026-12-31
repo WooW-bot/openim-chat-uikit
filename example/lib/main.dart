@@ -97,7 +97,7 @@ class UIKitExampleApp extends StatelessWidget {
       valueListenable: _themeMode,
       builder: (_, mode, __) => MaterialApp(
         navigatorKey: _navigatorKey,
-        title: 'PayIM',
+        title: 'PaiChat',
         themeMode: mode,
         theme: ThemeData(
           brightness: Brightness.light,
@@ -208,11 +208,121 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   Timer? _callRingTimer;
   Timer? _liveRoomsTimer;
   StreamSubscription<Message>? _liveSignalSub;
+  StreamSubscription<Message>? _liveOnlineSignalSub;
   Map<String, Map<String, dynamic>> _liveGroupRooms = const {};
+  final Set<String> _endedMeetingIDs = <String>{};
   bool _isCallRinging = false;
   int _tabIndex = 0;
+  bool _sessionReady = true;
   String? _statusBannerText;
   bool _statusBannerIsError = false;
+
+  ({
+    String groupID,
+    String meetingID,
+    String title,
+    String kind,
+    String status,
+    String creatorUserID,
+    int startTime,
+    int participantCount,
+  })? _extractGroupLiveUpdate(Message msg) {
+    final tip = MessageFormatter.parseGroupLiveTip(msg);
+    if (tip != null &&
+        tip.groupID.isNotEmpty &&
+        tip.meetingID.isNotEmpty &&
+        (tip.event == 'start' || tip.event == 'end')) {
+      return (
+        groupID: tip.groupID,
+        meetingID: tip.meetingID,
+        title: tip.title,
+        kind: tip.kind,
+        status: tip.event == 'start' ? 'ongoing' : 'ended',
+        creatorUserID: tip.creatorUserID,
+        startTime: tip.startTime,
+        participantCount: 0,
+      );
+    }
+    return MessageFormatter.parseGroupLiveSignal(msg);
+  }
+
+  static const int _maxTrackedEndedMeetings = 200;
+
+  void _recordEndedMeeting(String meetingID) {
+    if (meetingID.isEmpty) return;
+    if (_endedMeetingIDs.length >= _maxTrackedEndedMeetings) {
+      _endedMeetingIDs.remove(_endedMeetingIDs.first);
+    }
+    _endedMeetingIDs.add(meetingID);
+  }
+
+  /// Resolves the next room state for a live signal/tip message.
+  /// Returns `(handled: false, room: prev)` if [msg] is not a relevant update.
+  ({bool handled, String groupID, Map<String, dynamic>? room})
+      _resolveGroupLiveUpdate(
+    Message msg,
+    Map<String, dynamic>? Function(String groupID) currentForGroup, {
+    String? filterGroupID,
+  }) {
+    final signal = _extractGroupLiveUpdate(msg);
+    if (signal == null) {
+      return (handled: false, groupID: '', room: null);
+    }
+    if (filterGroupID != null && signal.groupID != filterGroupID) {
+      return (handled: false, groupID: '', room: null);
+    }
+    final prev = currentForGroup(signal.groupID);
+    if (signal.status == 'ended') {
+      _recordEndedMeeting(signal.meetingID);
+      if (prev == null || prev['meetingID'].toString() == signal.meetingID) {
+        return (handled: true, groupID: signal.groupID, room: null);
+      }
+      return (handled: true, groupID: signal.groupID, room: prev);
+    }
+    if (signal.status == 'ongoing') {
+      if (_endedMeetingIDs.contains(signal.meetingID)) {
+        return (handled: true, groupID: signal.groupID, room: prev);
+      }
+      final sameRoom =
+          prev != null && prev['meetingID']?.toString() == signal.meetingID;
+      final count = signal.participantCount > 0
+          ? signal.participantCount
+          : (sameRoom
+              ? ((prev['participantCount'] as num?)?.toInt() ?? 0)
+              : 0);
+      return (
+        handled: true,
+        groupID: signal.groupID,
+        room: {
+          'meetingID': signal.meetingID,
+          'groupID': signal.groupID,
+          'title': signal.title,
+          'kind': signal.kind,
+          'status': 'ongoing',
+          'creatorUserID': signal.creatorUserID,
+          'startTime': signal.startTime,
+          'participantCount': count,
+        },
+      );
+    }
+    return (handled: false, groupID: '', room: null);
+  }
+
+  void _handleGroupLiveMessage(Message msg) {
+    if (!mounted) return;
+    final res = _resolveGroupLiveUpdate(
+      msg,
+      (gid) => _liveGroupRooms[gid],
+    );
+    if (!res.handled) return;
+    final next = Map<String, Map<String, dynamic>>.from(_liveGroupRooms);
+    if (res.room == null) {
+      next.remove(res.groupID);
+    } else {
+      next[res.groupID] = res.room!;
+    }
+    setState(() => _liveGroupRooms = next);
+  }
 
   @override
   void initState() {
@@ -289,33 +399,17 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       ..addListener(_syncCallRing)
       ..startListening();
     unawaited(_refreshLiveGroupRooms());
-    _liveSignalSub = UIKitEventBridge.instance.newMessages.listen((msg) {
-      final signal = MessageFormatter.parseGroupLiveSignal(msg);
-      if (signal == null || !mounted) return;
-      final next = Map<String, Map<String, dynamic>>.from(_liveGroupRooms);
-      if (signal.status == 'ongoing') {
-        next[signal.groupID] = {
-          'meetingID': signal.meetingID,
-          'groupID': signal.groupID,
-          'title': signal.title,
-          'kind': signal.kind,
-          'status': 'ongoing',
-        };
-        setState(() => _liveGroupRooms = next);
-      } else if (signal.status == 'ended') {
-        final cur = next[signal.groupID];
-        if (cur != null && cur['meetingID'] == signal.meetingID) {
-          next.remove(signal.groupID);
-          setState(() => _liveGroupRooms = next);
-        }
-      }
-    });
+    _liveSignalSub =
+        UIKitEventBridge.instance.newMessages.listen(_handleGroupLiveMessage);
+    _liveOnlineSignalSub = UIKitEventBridge.instance.onlineOnlyMessages
+        .listen(_handleGroupLiveMessage);
     _liveRoomsTimer = Timer.periodic(
       const Duration(seconds: 60),
       (_) => unawaited(_refreshLiveGroupRooms()),
     );
 
     final pending = widget.pendingSession;
+    _sessionReady = pending == null;
     if (pending != null) {
       _statusBannerText = '正在连接…';
       _statusBannerIsError = false;
@@ -323,13 +417,31 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
-  Future<void> _restoreSessionInBackground(SessionData session) async {
+  UserInfo _safeCurrentUserInfo() {
+    try {
+      return OpenIM.iMManager.userInfo;
+    } catch (_) {
+      return UserInfo(userID: widget.pendingSession?.userID ?? '');
+    }
+  }
+
+  static const int _maxAutoRestoreRetries = 1;
+  bool _isRestoringSession = false;
+
+  Future<void> _restoreSessionInBackground(
+    SessionData session, {
+    int attempt = 0,
+    bool manual = false,
+  }) async {
+    if (_isRestoringSession) return;
+    _isRestoringSession = true;
+    final startedAt = DateTime.now();
     try {
       final dataDir = session.dataDir.isNotEmpty
           ? session.dataDir
           : await SessionStore.defaultDataDir();
       debugPrint(
-        '[AutoLogin] restoring userID=${session.userID} dataDir=$dataDir',
+        '[AutoLogin] restoring userID=${session.userID} attempt=$attempt dataDir=$dataDir',
       );
       await initAndLoginIM(
         userID: session.userID,
@@ -341,27 +453,73 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         onSessionInvalidated: _handleSessionInvalidated,
       );
       if (!mounted) return;
-      setState(() => _statusBannerText = null);
+      setState(() {
+        _statusBannerText = null;
+        _sessionReady = true;
+      });
       unawaited(_conversationCtrl.load());
       unawaited(_contactsCtrl.load());
       debugPrint('[AutoLogin] restored successfully');
     } catch (e, st) {
       final msg = e.toString();
-      final isTokenError = _tokenErrorCodes
-          .any((code) => RegExp('\\b$code\\b').hasMatch(msg));
+      final lower = msg.toLowerCase();
+      final errCode = e is PlatformException ? int.tryParse(e.code) : null;
+      final isTokenError = errCode != null
+          ? _tokenErrorCodes.contains(errCode)
+          : _tokenErrorCodes
+              .any((code) => RegExp('\\b$code\\b').hasMatch(msg));
+      final isServerError = (errCode != null && errCode >= 500 && errCode < 600) ||
+          lower.contains('grpc service') ||
+          lower.contains('service down');
+      final isTransient = isServerError ||
+          lower.contains('connection reset') ||
+          lower.contains('broken pipe') ||
+          lower.contains('timed out');
       debugPrint(
-        '[AutoLogin] restore failed (isTokenError=$isTokenError): $e\n$st',
+        '[AutoLogin] restore failed (errCode=$errCode isTokenError=$isTokenError isServerError=$isServerError attempt=$attempt): $e\n$st',
       );
       if (!mounted) return;
       if (isTokenError) {
         await SessionStore.clear();
         await _resetToLoginPage(reason: '登录已过期，请重新登录');
-      } else {
+      } else if (isTransient && attempt < _maxAutoRestoreRetries) {
+        final shouldLoadLocal = !_sessionReady;
         setState(() {
-          _statusBannerText = '当前网络不可用，请检查网络设置';
-          _statusBannerIsError = true;
+          _statusBannerText = '正在重连…';
+          _statusBannerIsError = false;
+          _sessionReady = true;
         });
+        if (shouldLoadLocal) {
+          unawaited(_conversationCtrl.load());
+        }
+        _isRestoringSession = false;
+        await Future<void>.delayed(const Duration(milliseconds: 1500));
+        if (!mounted) return;
+        await _restoreSessionInBackground(session, attempt: attempt + 1);
+        return;
+      } else {
+        if (manual) {
+          final elapsed = DateTime.now().difference(startedAt);
+          const minFeedback = Duration(milliseconds: 500);
+          if (elapsed < minFeedback) {
+            await Future<void>.delayed(minFeedback - elapsed);
+            if (!mounted) return;
+          }
+        }
+        final shouldLoadLocal = !_sessionReady;
+        setState(() {
+          _statusBannerText = isServerError
+              ? '服务暂时不可用，点此重试'
+              : '当前网络不可用，点此重试';
+          _statusBannerIsError = true;
+          _sessionReady = true;
+        });
+        if (shouldLoadLocal) {
+          unawaited(_conversationCtrl.load());
+        }
       }
+    } finally {
+      _isRestoringSession = false;
     }
   }
 
@@ -411,6 +569,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         context,
         '当前正在通话中',
         icon: Icons.phone_in_talk_rounded,
+      );
+      return;
+    }
+    if (VoiceRoomFloatingWindow.isShowing) {
+      showWeChatToast(
+        context,
+        '当前正在语音房中，请先退出语音房',
       );
       return;
     }
@@ -538,9 +703,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
   @override
   void dispose() {
     CallFloatingWindow.hide();
+    _leaveActiveVoiceRoom?.call();
+    VoiceRoomFloatingWindow.hide();
     WidgetsBinding.instance.removeObserver(this);
     _liveRoomsTimer?.cancel();
     _liveSignalSub?.cancel();
+    _liveOnlineSignalSub?.cancel();
     _stopCallRinging();
     _callCtrl.removeListener(_syncCallRing);
     _notifier.stop();
@@ -845,6 +1013,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     final activeRoomNotifier =
         gid.isNotEmpty ? ValueNotifier<Map<String, dynamic>?>(null) : null;
     StreamSubscription<Message>? roomCardSub;
+    StreamSubscription<Message>? roomOnlineSub;
     Timer? roomPollTimer;
     var chatClosed = false;
     Future<void> refreshActiveRoom() async {
@@ -854,31 +1023,28 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       activeRoomNotifier.value = list.isNotEmpty ? list.first : null;
     }
 
+    bool handleRoomLiveMessage(Message msg) {
+      if (chatClosed) return false;
+      final res = _resolveGroupLiveUpdate(
+        msg,
+        (_) => activeRoomNotifier?.value,
+        filterGroupID: gid,
+      );
+      if (!res.handled) return false;
+      activeRoomNotifier?.value = res.room;
+      return true;
+    }
+
     if (gid.isNotEmpty) {
       unawaited(refreshActiveRoom());
       roomPollTimer = Timer.periodic(
         const Duration(seconds: 60),
         (_) => unawaited(refreshActiveRoom()),
       );
+      roomOnlineSub = UIKitEventBridge.instance.onlineOnlyMessages
+          .listen(handleRoomLiveMessage);
       roomCardSub = UIKitEventBridge.instance.newMessages.listen((msg) {
-        final signal = MessageFormatter.parseGroupLiveSignal(msg);
-        if (signal != null && signal.groupID == gid && !chatClosed) {
-          if (signal.status == 'ongoing') {
-            activeRoomNotifier?.value = {
-              'meetingID': signal.meetingID,
-              'groupID': signal.groupID,
-              'title': signal.title,
-              'kind': signal.kind,
-              'status': 'ongoing',
-            };
-          } else if (signal.status == 'ended') {
-            final cur = activeRoomNotifier?.value;
-            if (cur != null && cur['meetingID'] == signal.meetingID) {
-              activeRoomNotifier?.value = null;
-            }
-          }
-          return;
-        }
+        if (handleRoomLiveMessage(msg)) return;
         if (msg.groupID != gid || msg.contentType != MessageType.custom) return;
         final raw = msg.customElem?.data;
         if (raw == null || raw.isEmpty) return;
@@ -987,9 +1153,12 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                         final accent = isVoice
                             ? const Color(0xFF07C160)
                             : const Color(0xFF10AEFF);
-                        final roomTitle = (room['title'] ??
-                                (isVoice ? '语音房' : '视频会议'))
-                            .toString();
+                        final count =
+                            (room['participantCount'] as num?)?.toInt() ?? 0;
+                        final kindLabel = isVoice ? '语音房' : '视频会议';
+                        final bannerText = count > 0
+                            ? '正在进行$kindLabel · $count 人'
+                            : '正在进行$kindLabel';
                         return Material(
                           color: accent.withValues(alpha: 0.12),
                           child: InkWell(
@@ -1025,7 +1194,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                                   const SizedBox(width: 8),
                                   Expanded(
                                     child: Text(
-                                      '正在进行${isVoice ? '语音房' : '视频会议'}：$roomTitle',
+                                      bannerText,
                                       maxLines: 1,
                                       overflow: TextOverflow.ellipsis,
                                       style: TextStyle(
@@ -1140,6 +1309,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           roomPollTimer?.cancel();
           unawaited(_stopVoicePlay());
           roomCardSub?.cancel();
+          roomOnlineSub?.cancel();
           activeRoomNotifier?.dispose();
           chatCtrl.dispose();
           _conversationCtrl.load();
@@ -1505,6 +1675,27 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
+  Future<void> _leaveMeetingOnServer(String meetingID) async {
+    final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
+    if (base.isEmpty || widget.chatToken.isEmpty || meetingID.isEmpty) return;
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await client
+          .postUrl(Uri.parse('$base/meeting/leave'))
+          .timeout(const Duration(seconds: 6));
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write(jsonEncode({'meetingID': meetingID}));
+      await req.close().timeout(const Duration(seconds: 6));
+    } catch (e) {
+      debugPrint('_leaveMeetingOnServer failed: $e');
+    } finally {
+      client.close();
+    }
+  }
+
   Future<bool> _isMeetingEndedOnServer(String meetingID) async {
     final base = widget.chatApiAddr.trim().replaceAll(RegExp(r'/+$'), '');
     if (base.isEmpty || widget.chatToken.isEmpty || meetingID.isEmpty) {
@@ -1536,6 +1727,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     }
   }
 
+  VoidCallback? _restoreActiveVoiceRoom;
+  VoidCallback? _leaveActiveVoiceRoom;
+
   void _openVoiceRoom(
     NavigatorState nav,
     VoiceRoomInfo room, {
@@ -1546,6 +1740,17 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       showWeChatToast(context, '当前正在通话中，请先结束通话');
       return;
     }
+    if (VoiceRoomFloatingWindow.isShowing &&
+        VoiceRoomFloatingWindow.activeRoomID == room.roomID &&
+        _restoreActiveVoiceRoom != null) {
+      VoiceRoomFloatingWindow.hide();
+      _restoreActiveVoiceRoom!.call();
+      return;
+    }
+    // Cleanly leave and dispose any previous active/minimized voice room so
+    // switching rooms never leaks a background LiveKit audio session.
+    _leaveActiveVoiceRoom?.call();
+    VoiceRoomFloatingWindow.hide();
     final ctrl = VoiceRoomController(
       roomInfo: room,
       fetchCertificate: (roomID, userID) async {
@@ -1584,29 +1789,102 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         showWeChatToast(context, '加入语音房失败: $e');
       },
     );
-    late final MaterialPageRoute<bool> route;
+    MaterialPageRoute<bool>? currentRoute;
     var roomClosed = false;
+    var closedByRemote = false;
+    var isMinimized = false;
     Timer? statusTimer;
     StreamSubscription<Message>? endedSub;
-    void closeByRemote() {
+
+    Future<void> finishRoom(bool? endRoom) async {
       if (roomClosed) return;
       roomClosed = true;
+      isMinimized = false;
+      _restoreActiveVoiceRoom = null;
+      _leaveActiveVoiceRoom = null;
+      VoiceRoomFloatingWindow.hide();
       statusTimer?.cancel();
       endedSub?.cancel();
+      if (!_isOnLoginPage && !_handlingInvalidSession) {
+        if (endRoom == true && ctrl.canEnd) {
+          await _endMeetingOnServer(room.roomID);
+        } else if (!closedByRemote &&
+            endRoom == false &&
+            (room.groupID?.isNotEmpty == true)) {
+          unawaited(_leaveMeetingOnServer(room.roomID));
+        }
+      }
+      ctrl.dispose();
+      onClosed?.call();
+    }
+
+    void closeByRemote() {
+      if (roomClosed) return;
+      closedByRemote = true;
+      VoiceRoomFloatingWindow.hide();
       if (mounted) {
         showWeChatToast(context, '该语音房已结束');
       }
+      final routeToRemove = currentRoute;
       unawaited(ctrl.leave());
-      if (route.isActive) {
-        nav.removeRoute(route);
+      if (routeToRemove != null && routeToRemove.isActive) {
+        nav.removeRoute(routeToRemove);
+      } else {
+        unawaited(finishRoom(null));
       }
     }
 
-    route = MaterialPageRoute<bool>(
-      builder: (_) => VoiceRoomPage(controller: ctrl),
-    );
+    late void Function() pushRoute;
+    void minimizeRoom(BuildContext pageCtx) {
+      if (roomClosed || isMinimized) return;
+      isMinimized = true;
+      Navigator.of(pageCtx).pop();
+      if (!mounted) return;
+      VoiceRoomFloatingWindow.show(
+        context,
+        controller: ctrl,
+        onTapRestore: () {
+          if (roomClosed) return;
+          isMinimized = false;
+          pushRoute();
+        },
+      );
+    }
+
+    pushRoute = () {
+      final route = MaterialPageRoute<bool>(
+        builder: (pageCtx) => VoiceRoomPage(
+          controller: ctrl,
+          onMinimize: () => minimizeRoom(pageCtx),
+        ),
+      );
+      currentRoute = route;
+      nav.push<bool>(route).then((endRoom) {
+        if (currentRoute == route) {
+          currentRoute = null;
+        }
+        if (isMinimized) return;
+        unawaited(finishRoom(endRoom));
+      });
+    };
+    _restoreActiveVoiceRoom = () {
+      if (roomClosed) return;
+      isMinimized = false;
+      pushRoute();
+    };
+    _leaveActiveVoiceRoom = () {
+      if (roomClosed) return;
+      final routeToRemove = currentRoute;
+      unawaited(ctrl.leave());
+      if (routeToRemove != null && routeToRemove.isActive) {
+        nav.removeRoute(routeToRemove);
+      } else {
+        unawaited(finishRoom(false));
+      }
+    };
+
     endedSub = UIKitEventBridge.instance.newMessages.listen((msg) {
-      final signal = MessageFormatter.parseGroupLiveSignal(msg);
+      final signal = _extractGroupLiveUpdate(msg);
       if (signal != null &&
           signal.meetingID == room.roomID &&
           signal.status == 'ended') {
@@ -1626,19 +1904,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
         }
       }));
     }
-    nav.push<bool>(route).then((endRoom) async {
-      roomClosed = true;
-      statusTimer?.cancel();
-      endedSub?.cancel();
-      if (!_isOnLoginPage &&
-          !_handlingInvalidSession &&
-          endRoom == true &&
-          ctrl.canEnd) {
-        await _endMeetingOnServer(room.roomID);
-      }
-      ctrl.dispose();
-      onClosed?.call();
-    });
+    pushRoute();
   }
 
   Future<String?> _promptMeetingPasswordDialog() async {
@@ -1721,11 +1987,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     );
     late final MaterialPageRoute<bool> route;
     var roomClosed = false;
+    var closedByRemote = false;
     Timer? statusTimer;
     StreamSubscription<Message>? endedSub;
     void closeByRemote() {
       if (roomClosed) return;
       roomClosed = true;
+      closedByRemote = true;
       statusTimer?.cancel();
       endedSub?.cancel();
       if (mounted) {
@@ -1741,7 +2009,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       builder: (_) => MeetingRoomPage(controller: ctrl),
     );
     endedSub = UIKitEventBridge.instance.newMessages.listen((msg) {
-      final signal = MessageFormatter.parseGroupLiveSignal(msg);
+      final signal = _extractGroupLiveUpdate(msg);
       if (signal != null &&
           signal.meetingID == meeting.meetingID &&
           signal.status == 'ended') {
@@ -1765,11 +2033,14 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
       roomClosed = true;
       statusTimer?.cancel();
       endedSub?.cancel();
-      if (!_isOnLoginPage &&
-          !_handlingInvalidSession &&
-          endMeeting == true &&
-          ctrl.canEnd) {
-        await _endMeetingOnServer(meeting.meetingID);
+      if (!_isOnLoginPage && !_handlingInvalidSession) {
+        if (endMeeting == true && ctrl.canEnd) {
+          await _endMeetingOnServer(meeting.meetingID);
+        } else if (!closedByRemote &&
+            endMeeting == false &&
+            (meeting.groupID?.isNotEmpty == true)) {
+          unawaited(_leaveMeetingOnServer(meeting.meetingID));
+        }
       }
       ctrl.dispose();
       onClosed?.call();
@@ -1904,28 +2175,31 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             controller: _conversationCtrl,
             statusBannerText: _statusBannerText,
             statusBannerIsError: _statusBannerIsError,
+            onTapStatusBanner:
+                _statusBannerIsError && widget.pendingSession != null
+                    ? () {
+                        setState(() {
+                          _statusBannerText = '正在重连…';
+                          _statusBannerIsError = false;
+                        });
+                        unawaited(
+                          _restoreSessionInBackground(
+                            widget.pendingSession!,
+                            manual: true,
+                          ),
+                        );
+                      }
+                    : null,
             autoLoad: widget.pendingSession == null,
             liveGroupRooms: _liveGroupRooms.map(
               (k, v) => MapEntry(k, (v['kind'] ?? 'meeting').toString()),
             ),
-            onTapLiveGroupRoom: (info, kind) {
-              final gid = info.groupID ?? '';
-              final room = _liveGroupRooms[gid];
-              if (room == null) return;
-              if (kind == 'voice_room') {
-                _openVoiceRoom(
-                  Navigator.of(context),
-                  VoiceRoomInfo.fromDataMap(room),
-                  onClosed: () => unawaited(_refreshLiveGroupRooms()),
-                );
-              } else {
-                _openMeetingRoom(
-                  Navigator.of(context),
-                  MeetingInfo.fromDataMap(room),
-                  onClosed: () => unawaited(_refreshLiveGroupRooms()),
-                );
-              }
-            },
+            liveGroupRoomCounts: _liveGroupRooms.map(
+              (k, v) => MapEntry(
+                k,
+                (v['participantCount'] as num?)?.toInt() ?? 0,
+              ),
+            ),
             onTapConversation: _openChat,
             onCreateGroupTap: () {
               Navigator.of(context).push(
@@ -1982,6 +2256,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               );
             },
           ),
+          if (!_sessionReady)
+            const SizedBox.shrink()
+          else
           ContactsPage(
             controller: _contactsCtrl,
             onTapFriend: _openUserProfile,
@@ -2086,17 +2363,20 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               );
             },
           ),
+          if (!_sessionReady)
+            const SizedBox.shrink()
+          else
           ValueListenableBuilder<ThemeMode>(
             valueListenable: _themeMode,
             builder: (_, mode, __) => MePage(
-              userInfo: OpenIM.iMManager.userInfo,
+              userInfo: _safeCurrentUserInfo(),
               themeMode: mode,
               onThemeModeChanged: (next) => _themeMode.value = next,
               onTapProfile: () {
                 Navigator.of(context).push(
                   MaterialPageRoute(
                     builder: (_) => EditProfilePage(
-                      userInfo: OpenIM.iMManager.userInfo,
+                      userInfo: _safeCurrentUserInfo(),
                       onSaved: () {
                         if (mounted) setState(() {});
                       },
@@ -2116,8 +2396,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               onTapAbout: () {
                 showWeChatConfirmDialog(
                   context,
-                  title: 'PayIM',
-                  content: 'Version 0.1.0\nPayIM 即时通讯应用。',
+                  title: 'PaiChat',
+                  content: 'Version 0.1.0\nPaiChat 即时通讯应用。',
                   confirmLabel: '知道了',
                   showCancel: false,
                 );

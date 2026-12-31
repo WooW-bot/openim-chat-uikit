@@ -8,12 +8,15 @@ class MessageFormatter {
 
   /// Returns true for system / notification messages rendered as centered tips.
   static bool isNotification(Message msg) {
+    if (parseGroupLiveTip(msg) != null) return true;
     final type = msg.contentType ?? 0;
     return type >= MessageType.notificationBegin;
   }
 
   /// Formats a human-readable summary for a conversation row or tip line.
   static String formatNotification(Message msg, {bool isSelf = false}) {
+    final liveTip = parseGroupLiveTip(msg);
+    if (liveTip != null) return liveTip.text;
     switch (msg.contentType) {
       case MessageType.revokeMessageNotification:
         if (isSelf) return '你撤回了一条消息';
@@ -266,6 +269,8 @@ class MessageFormatter {
             ? msg.advancedTextElem!.text!.trim()
             : '[富文本消息]',
       MessageType.custom || MessageType.customMsgNotTriggerConversation => () {
+        final liveTip = parseGroupLiveTip(msg);
+        if (liveTip != null) return liveTip.text;
         final call = parseCallMessage(msg);
         if (call != null) return formatCallPreview(call, isSelf: isSelf);
         final meeting = parseMeetingMessage(msg);
@@ -281,7 +286,10 @@ class MessageFormatter {
     if (body.isEmpty) return '';
 
     final sender = msg.senderNickname?.trim() ?? '';
-    if (info.isGroupChat && !isSelf && sender.isNotEmpty) {
+    if (info.isGroupChat &&
+        !isSelf &&
+        sender.isNotEmpty &&
+        parseGroupLiveTip(msg) == null) {
       return '$sender: $body';
     }
     return body;
@@ -458,6 +466,46 @@ class MessageFormatter {
   /// Custom message type for silent online-only group live state signals.
   static const int groupLiveSignalCustomType = 904;
 
+  /// Custom message type for persisted centered group live system tips.
+  static const int groupLiveTipCustomType = 905;
+
+  /// Parses a persisted group live system tip (`customType == 905`).
+  static ({
+    String text,
+    String groupID,
+    String meetingID,
+    String title,
+    String kind,
+    String event,
+    String creatorUserID,
+    int startTime,
+  })? parseGroupLiveTip(Message msg) {
+    if (msg.contentType != MessageType.custom) return null;
+    final raw = msg.customElem?.data;
+    if (raw == null || raw.isEmpty) return null;
+    try {
+      final decoded = jsonDecode(raw);
+      if (decoded is! Map) return null;
+      if (decoded['customType'] != groupLiveTipCustomType) return null;
+      final data = decoded['data'];
+      if (data is! Map) return null;
+      final text = (data['text'] ?? '').toString().trim();
+      if (text.isEmpty) return null;
+      return (
+        text: text,
+        groupID: (data['groupID'] ?? '').toString(),
+        meetingID: (data['meetingID'] ?? '').toString(),
+        title: (data['title'] ?? '').toString(),
+        kind: (data['kind'] ?? 'meeting').toString(),
+        event: (data['event'] ?? '').toString(),
+        creatorUserID: (data['creatorUserID'] ?? '').toString(),
+        startTime: (data['startTime'] as num?)?.toInt() ?? 0,
+      );
+    } catch (_) {
+      return null;
+    }
+  }
+
   /// Parses an online-only group live state change signal (`customType == 904`).
   static ({
     String groupID,
@@ -465,6 +513,9 @@ class MessageFormatter {
     String title,
     String kind,
     String status,
+    String creatorUserID,
+    int startTime,
+    int participantCount,
   })? parseGroupLiveSignal(Message msg) {
     if (msg.contentType != MessageType.custom) return null;
     final raw = msg.customElem?.data;
@@ -484,6 +535,9 @@ class MessageFormatter {
         title: (data['title'] ?? '').toString(),
         kind: (data['kind'] ?? 'meeting').toString(),
         status: (data['status'] ?? '').toString(),
+        creatorUserID: (data['creatorUserID'] ?? '').toString(),
+        startTime: (data['startTime'] as num?)?.toInt() ?? 0,
+        participantCount: (data['participantCount'] as num?)?.toInt() ?? 0,
       );
     } catch (_) {
       return null;
