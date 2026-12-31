@@ -334,7 +334,7 @@ class _ConversationListPageState extends State<ConversationListPage> {
                         ),
                         SizedBox(width: 12),
                         Text(
-                          '网课',
+                          '音视频',
                           style: TextStyle(color: Colors.white, fontSize: 15),
                         ),
                       ],

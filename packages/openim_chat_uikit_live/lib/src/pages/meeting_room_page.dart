@@ -53,18 +53,30 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
   Future<void> _leaveAndPop() async {
     if (_popped) return;
     var endMeeting = false;
+    final isCourseTeacher = widget.controller.meeting.kind == 'course' &&
+        widget.controller.canEnd;
     if (widget.controller.canEnd && widget.controller.isConnected) {
       final choice = await showWeChatActionSheet<bool>(
         context: context,
-        title: '离开会议后可选择仅自己离开或结束全员会议',
-        items: const [
-          WeChatActionSheetItem<bool>(label: '仅自己离开', value: false),
-          WeChatActionSheetItem<bool>(
-            label: '结束会议',
-            value: true,
-            isDestructive: true,
-          ),
-        ],
+        title: isCourseTeacher
+            ? '你是本场视频会议的主持人，退出将直接结束会议'
+            : '离开会议后可选择仅自己离开或结束全员会议',
+        items: isCourseTeacher
+            ? const [
+                WeChatActionSheetItem<bool>(
+                  label: '结束会议',
+                  value: true,
+                  isDestructive: true,
+                ),
+              ]
+            : const [
+                WeChatActionSheetItem<bool>(label: '仅自己离开', value: false),
+                WeChatActionSheetItem<bool>(
+                  label: '结束会议',
+                  value: true,
+                  isDestructive: true,
+                ),
+              ],
       );
       if (choice == null || !mounted || _popped) return;
       endMeeting = choice;
@@ -273,7 +285,11 @@ class _MeetingRoomPageState extends State<MeetingRoomPage> {
                               borderRadius: BorderRadius.circular(18),
                             ),
                           ),
-                          child: const Text('离开'),
+                          child: Text(
+                            c.meeting.kind == 'course' && c.canEnd
+                                ? '结束'
+                                : '离开',
+                          ),
                         ),
                       ],
                     ),

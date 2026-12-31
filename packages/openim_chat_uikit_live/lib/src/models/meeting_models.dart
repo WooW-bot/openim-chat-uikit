@@ -7,6 +7,7 @@ class MeetingInfo {
     this.groupID,
     required this.startTime,
     this.status = 'ongoing',
+    this.kind = 'meeting',
   });
 
   static const int customType = 902;
@@ -17,6 +18,7 @@ class MeetingInfo {
   final String? groupID;
   final int startTime; // epoch millis
   final String status;
+  final String kind;
 
   Map<String, dynamic> toCustomPayload() => {
         'customType': customType,
@@ -27,6 +29,7 @@ class MeetingInfo {
           if (groupID != null) 'groupID': groupID,
           'startTime': startTime,
           'status': status,
+          if (kind.isNotEmpty) 'kind': kind,
         },
       };
 
@@ -37,5 +40,6 @@ class MeetingInfo {
         groupID: data['groupID']?.toString(),
         startTime: (data['startTime'] as num?)?.toInt() ?? 0,
         status: (data['status'] ?? 'ongoing').toString(),
+        kind: (data['kind'] ?? 'meeting').toString(),
       );
 }

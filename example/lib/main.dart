@@ -1976,7 +1976,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
 
   Widget _buildCourseListPage() {
     final nav = Navigator.of(context);
+    final me = _safeCurrentUserInfo();
+    final creatorName = (me.nickname ?? '').trim().isNotEmpty
+        ? me.nickname!.trim()
+        : (me.userID ?? '').trim();
     return CourseListPage(
+      isActive: _tabIndex == 2,
+      defaultCreatorName: creatorName,
       fetchCourses: _fetchAllCourses,
       fetchCanCreateCourse: _fetchCanCreateCourse,
       onCreateCourse: (title, maxParticipants) async {
@@ -1997,7 +2003,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           );
         } catch (e) {
           if (!mounted) return;
-          showWeChatToast(context, '开课失败: $e');
+          showWeChatToast(context, '发起失败: $e');
         }
       },
       onCreateLiveCourse: (title, playUrl) async {
@@ -2099,7 +2105,7 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     await nav.push(
       MaterialPageRoute(
         builder: (_) => LiveCoursePlayerPage(
-          title: (latest['title'] ?? '大班课直播').toString(),
+          title: (latest['title'] ?? '公开直播').toString(),
           roomID: roomID,
           playUrl: (latest['playUrl'] ?? '').toString(),
           viewerCount: (latest['participantCount'] as num?)?.toInt() ?? 0,
@@ -2682,9 +2688,9 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               label: '通讯录',
             ),
             const BottomNavigationBarItem(
-              icon: Icon(Icons.school_outlined, size: 25),
-              activeIcon: Icon(Icons.school_rounded, size: 25),
-              label: '网课',
+              icon: Icon(Icons.videocam_outlined, size: 25),
+              activeIcon: Icon(Icons.videocam_rounded, size: 25),
+              label: '音视频',
             ),
             const BottomNavigationBarItem(
               icon: _WeChatTabIcon(

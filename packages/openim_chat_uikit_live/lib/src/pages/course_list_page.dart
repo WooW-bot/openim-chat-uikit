@@ -1,14 +1,16 @@
+import 'dart:async';
+
 import 'package:flutter/cupertino.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:openim_chat_uikit/openim_chat_uikit.dart';
 
-/// Unified WeChat-style list page for both small-class interactive courses
-/// (`kind == 'course'`, capped) and large one-way live courses
-/// (`kind == 'live_course'`, unlimited).
+/// Unified WeChat-style list page for both capped multi-party video meetings
+/// (`kind == 'course'`) and unlimited one-way public live streams
+/// (`kind == 'live_course'`).
 ///
-/// Only allowlisted/admin accounts (`canCreateCourse`) see the "开课" button.
-/// Tapping "开课" opens a WeChat action sheet to choose 小班课 or 大班课.
+/// Only allowlisted/admin accounts (`canCreateCourse`) see the "发起" button.
+/// Tapping "发起" opens a WeChat action sheet to choose 视频会议 or 公开直播.
 class CourseListPage extends StatefulWidget {
   const CourseListPage({
     super.key,
@@ -17,9 +19,12 @@ class CourseListPage extends StatefulWidget {
     this.onCreateCourse,
     this.onCreateLiveCourse,
     required this.onJoinCourse,
-    this.title = '网课',
+    this.title = '音视频',
+    this.defaultCreatorName,
     this.defaultMaxParticipants = 30,
     this.maxParticipantsLimit = 50,
+    this.isActive = true,
+    this.pollInterval = const Duration(seconds: 6),
   });
 
   final Future<List<Map<String, dynamic>>> Function() fetchCourses;
@@ -28,53 +33,119 @@ class CourseListPage extends StatefulWidget {
   final Future<void> Function(String title, String playUrl)? onCreateLiveCourse;
   final void Function(Map<String, dynamic> course) onJoinCourse;
   final String title;
+  final String? defaultCreatorName;
   final int defaultMaxParticipants;
   final int maxParticipantsLimit;
+  final bool isActive;
+  final Duration pollInterval;
 
   @override
   State<CourseListPage> createState() => _CourseListPageState();
 }
 
-class _CourseListPageState extends State<CourseListPage> {
+class _CourseListPageState extends State<CourseListPage>
+    with WidgetsBindingObserver {
   List<Map<String, dynamic>> _courses = const [];
   bool _loading = true;
   bool _canCreate = false;
+  bool _fetching = false;
+  Timer? _pollTimer;
+  bool _appResumed = true;
 
   @override
   void initState() {
     super.initState();
+    WidgetsBinding.instance.addObserver(this);
     _load();
+    _syncPolling();
   }
 
-  Future<void> _load() async {
+  @override
+  void didUpdateWidget(covariant CourseListPage oldWidget) {
+    super.didUpdateWidget(oldWidget);
+    if (oldWidget.isActive != widget.isActive) {
+      if (widget.isActive && _appResumed) {
+        _load(silent: true);
+      }
+      _syncPolling();
+    } else if (oldWidget.pollInterval != widget.pollInterval) {
+      _syncPolling();
+    }
+  }
+
+  @override
+  void didChangeAppLifecycleState(AppLifecycleState state) {
+    final resumed = state == AppLifecycleState.resumed;
+    if (_appResumed == resumed) return;
+    _appResumed = resumed;
+    if (_appResumed && widget.isActive) {
+      _load(silent: true);
+    }
+    _syncPolling();
+  }
+
+  @override
+  void dispose() {
+    _pollTimer?.cancel();
+    WidgetsBinding.instance.removeObserver(this);
+    super.dispose();
+  }
+
+  void _syncPolling() {
+    _pollTimer?.cancel();
+    _pollTimer = null;
+    if (!widget.isActive || !_appResumed || widget.pollInterval <= Duration.zero) {
+      return;
+    }
+    _pollTimer = Timer.periodic(widget.pollInterval, (_) {
+      _load(silent: true);
+    });
+  }
+
+  Future<void> _load({bool silent = false}) async {
+    if (_fetching) return;
+    _fetching = true;
     try {
       final results = await Future.wait<dynamic>([
         widget.fetchCourses(),
         widget.fetchCanCreateCourse(),
       ]);
       if (!mounted) return;
+      final raw = results[0] as List<Map<String, dynamic>>;
+      final visible = raw.where((c) {
+        final kind = (c['kind'] ?? '').toString();
+        if (kind == 'course' && c.containsKey('participantCount')) {
+          final count = (c['participantCount'] as num?)?.toInt() ?? 0;
+          return count > 0;
+        }
+        return true;
+      }).toList();
       setState(() {
-        _courses = results[0] as List<Map<String, dynamic>>;
+        _courses = visible;
         _canCreate = results[1] as bool;
         _loading = false;
       });
     } catch (_) {
       if (!mounted) return;
-      setState(() => _loading = false);
+      if (!silent) {
+        setState(() => _loading = false);
+      }
+    } finally {
+      _fetching = false;
     }
   }
 
   Future<void> _onTapCreate() async {
     final chosen = await showWeChatActionSheet<String>(
       context: context,
-      title: '选择开课类型',
+      title: '选择发起类型',
       items: const [
         WeChatActionSheetItem(
-          label: '小班课（互动连麦 · 限人数）',
+          label: '视频会议（互动连麦 · 限人数）',
           value: 'course',
         ),
         WeChatActionSheetItem(
-          label: '大班课（单向直播 · 不限人数）',
+          label: '公开直播（单向观看 · 不限人数）',
           value: 'live_course',
         ),
       ],
@@ -84,6 +155,10 @@ class _CourseListPageState extends State<CourseListPage> {
   }
 
   Future<void> _showCreateDialog({required bool isLive}) async {
+    final creatorName = widget.defaultCreatorName?.trim() ?? '';
+    final defaultTitle = creatorName.isNotEmpty
+        ? '$creatorName的${isLive ? '直播' : '会议'}'
+        : (isLive ? '公开直播' : '视频会议');
     final titleCtrl = TextEditingController();
     final maxCtrl =
         TextEditingController(text: '${widget.defaultMaxParticipants}');
@@ -93,10 +168,36 @@ class _CourseListPageState extends State<CourseListPage> {
       barrierColor: Colors.black.withValues(alpha: 0.45),
       builder: (dlgCtx) {
         final theme = ChatThemeData.of(dlgCtx);
+        final isDark = Theme.of(dlgCtx).brightness == Brightness.dark;
+        final fieldFill =
+            isDark ? const Color(0xFF2C2C2E) : const Color(0xFFF5F5F5);
+        Widget labeledField({
+          required String label,
+          required Widget field,
+        }) {
+          return Row(
+            crossAxisAlignment: CrossAxisAlignment.center,
+            children: [
+              SizedBox(
+                width: 48,
+                child: Text(
+                  label,
+                  style: TextStyle(
+                    color: theme.secondaryTextColor,
+                    fontSize: 14,
+                    fontWeight: FontWeight.w500,
+                  ),
+                ),
+              ),
+              const SizedBox(width: 8),
+              Expanded(child: field),
+            ],
+          );
+        }
         return Dialog(
           backgroundColor: theme.surfaceColor,
           elevation: 0,
-          insetPadding: const EdgeInsets.symmetric(horizontal: 40),
+          insetPadding: const EdgeInsets.symmetric(horizontal: 36),
           shape: RoundedRectangleBorder(
             borderRadius: BorderRadius.circular(12),
           ),
@@ -106,13 +207,13 @@ class _CourseListPageState extends State<CourseListPage> {
             crossAxisAlignment: CrossAxisAlignment.stretch,
             children: [
               Padding(
-                padding: const EdgeInsets.fromLTRB(20, 22, 20, 18),
+                padding: const EdgeInsets.fromLTRB(20, 22, 20, 20),
                 child: Column(
                   mainAxisSize: MainAxisSize.min,
                   crossAxisAlignment: CrossAxisAlignment.stretch,
                   children: [
                     Text(
-                      isLive ? '发起大班课直播' : '发起小班课',
+                      isLive ? '发起公开直播' : '发起视频会议',
                       textAlign: TextAlign.center,
                       style: TextStyle(
                         color: theme.primaryTextColor,
@@ -120,92 +221,104 @@ class _CourseListPageState extends State<CourseListPage> {
                         fontWeight: FontWeight.w600,
                       ),
                     ),
-                    const SizedBox(height: 16),
-                    TextField(
-                      controller: titleCtrl,
-                      autofocus: true,
-                      maxLength: 32,
-                      style: TextStyle(
-                        color: theme.primaryTextColor,
-                        fontSize: 15,
-                      ),
-                      decoration: InputDecoration(
-                        hintText: isLive
-                            ? '课程标题（例如：2026 年度技术公开课）'
-                            : '课程标题（例如：Flutter 架构实践课）',
-                        hintStyle: TextStyle(
-                          color: theme.hintTextColor,
-                          fontSize: 14,
-                        ),
-                        counterText: '',
-                        filled: true,
-                        fillColor: theme.inputFillColor,
-                        isDense: true,
-                        contentPadding: const EdgeInsets.symmetric(
-                          horizontal: 12,
-                          vertical: 11,
-                        ),
-                        border: OutlineInputBorder(
-                          borderRadius: BorderRadius.circular(6),
-                          borderSide: BorderSide.none,
-                        ),
-                      ),
-                    ),
-                    const SizedBox(height: 10),
-                    if (isLive)
-                      TextField(
-                        controller: urlCtrl,
-                        keyboardType: TextInputType.url,
+                    const SizedBox(height: 18),
+                    labeledField(
+                      label: '标题',
+                      field: TextField(
+                        controller: titleCtrl,
+                        autofocus: true,
+                        maxLength: 32,
                         style: TextStyle(
                           color: theme.primaryTextColor,
                           fontSize: 15,
                         ),
                         decoration: InputDecoration(
-                          hintText: '直播流地址（HLS/FLV，可留空）',
+                          hintText: defaultTitle,
                           hintStyle: TextStyle(
                             color: theme.hintTextColor,
                             fontSize: 14,
                           ),
+                          counterText: '',
                           filled: true,
-                          fillColor: theme.inputFillColor,
+                          fillColor: fieldFill,
                           isDense: true,
                           contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 11,
+                            horizontal: 10,
+                            vertical: 10,
                           ),
                           border: OutlineInputBorder(
                             borderRadius: BorderRadius.circular(6),
                             borderSide: BorderSide.none,
+                          ),
+                        ),
+                      ),
+                    ),
+                    const SizedBox(height: 12),
+                    if (isLive)
+                      labeledField(
+                        label: '流地址',
+                        field: TextField(
+                          controller: urlCtrl,
+                          keyboardType: TextInputType.url,
+                          style: TextStyle(
+                            color: theme.primaryTextColor,
+                            fontSize: 15,
+                          ),
+                          decoration: InputDecoration(
+                            hintText: 'HLS/FLV，可留空',
+                            hintStyle: TextStyle(
+                              color: theme.hintTextColor,
+                              fontSize: 14,
+                            ),
+                            filled: true,
+                            fillColor: fieldFill,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(6),
+                              borderSide: BorderSide.none,
+                            ),
                           ),
                         ),
                       )
                     else
-                      TextField(
-                        controller: maxCtrl,
-                        keyboardType: TextInputType.number,
-                        inputFormatters: [
-                          FilteringTextInputFormatter.digitsOnly,
-                        ],
-                        style: TextStyle(
-                          color: theme.primaryTextColor,
-                          fontSize: 15,
-                        ),
-                        decoration: InputDecoration(
-                          hintText: '最大人数（2～${widget.maxParticipantsLimit}）',
-                          hintStyle: TextStyle(
-                            color: theme.hintTextColor,
-                            fontSize: 14,
+                      labeledField(
+                        label: '人数',
+                        field: TextField(
+                          controller: maxCtrl,
+                          keyboardType: TextInputType.number,
+                          inputFormatters: [
+                            FilteringTextInputFormatter.digitsOnly,
+                          ],
+                          style: TextStyle(
+                            color: theme.primaryTextColor,
+                            fontSize: 15,
                           ),
-                          filled: true,
-                          fillColor: theme.inputFillColor,
-                          isDense: true,
-                          contentPadding: const EdgeInsets.symmetric(
-                            horizontal: 12,
-                            vertical: 11,
-                          ),
-                          border: OutlineInputBorder(
-                            borderRadius: BorderRadius.circular(6),
-                            borderSide: BorderSide.none,
+                          decoration: InputDecoration(
+                            hintText: '2～${widget.maxParticipantsLimit}',
+                            hintStyle: TextStyle(
+                              color: theme.hintTextColor,
+                              fontSize: 14,
+                            ),
+                            suffixText: '人',
+                            suffixStyle: TextStyle(
+                              color: theme.secondaryTextColor,
+                              fontSize: 14,
+                            ),
+                            filled: true,
+                            fillColor: fieldFill,
+                            isDense: true,
+                            contentPadding: const EdgeInsets.symmetric(
+                              horizontal: 10,
+                              vertical: 10,
+                            ),
+                            border: OutlineInputBorder(
+                              borderRadius: BorderRadius.circular(6),
+                              borderSide: BorderSide.none,
+                            ),
                           ),
                         ),
                       ),
@@ -246,7 +359,7 @@ class _CourseListPageState extends State<CourseListPage> {
                         onTap: () => Navigator.of(dlgCtx).pop(true),
                         child: Center(
                           child: Text(
-                            isLive ? '开播' : '开课',
+                            isLive ? '开播' : '发起',
                             style: const TextStyle(
                               color: Color(0xFF576B95),
                               fontSize: 16.5,
@@ -265,9 +378,8 @@ class _CourseListPageState extends State<CourseListPage> {
       },
     );
     if (confirmed != true || !mounted) return;
-    final title = titleCtrl.text.trim().isEmpty
-        ? (isLive ? '大班课直播' : '小班课')
-        : titleCtrl.text.trim();
+    final title =
+        titleCtrl.text.trim().isEmpty ? defaultTitle : titleCtrl.text.trim();
     if (isLive) {
       await widget.onCreateLiveCourse?.call(title, urlCtrl.text.trim());
     } else {
@@ -285,8 +397,10 @@ class _CourseListPageState extends State<CourseListPage> {
     return Scaffold(
       backgroundColor: theme.pageBackground,
       appBar: AppBar(
-        backgroundColor: theme.surfaceColor,
+        backgroundColor: theme.pageBackground,
         elevation: 0,
+        scrolledUnderElevation: 0,
+        centerTitle: true,
         title: Text(
           widget.title,
           style: TextStyle(
@@ -299,12 +413,12 @@ class _CourseListPageState extends State<CourseListPage> {
           if (_canCreate)
             TextButton(
               onPressed: _onTapCreate,
-              child: const Text(
-                '开课',
+              child: Text(
+                '发起',
                 style: TextStyle(
-                  color: Color(0xFF07C160),
-                  fontSize: 15,
-                  fontWeight: FontWeight.w600,
+                  color: theme.primaryTextColor,
+                  fontSize: 16,
+                  fontWeight: FontWeight.w500,
                 ),
               ),
             ),
@@ -331,15 +445,15 @@ class _CourseListPageState extends State<CourseListPage> {
                         child: Column(
                           children: [
                             Icon(
-                              Icons.school_outlined,
+                              Icons.videocam_outlined,
                               size: 48,
                               color: theme.hintTextColor,
                             ),
                             const SizedBox(height: 12),
                             Text(
                               _canCreate
-                                  ? '暂无进行中的课程，点右上角「开课」'
-                                  : '暂无进行中的课程',
+                                  ? '暂无进行中的会议或直播，点右上角「发起」'
+                                  : '暂无进行中的会议或直播',
                               style: TextStyle(
                                 color: theme.secondaryTextColor,
                                 fontSize: 14,
@@ -352,19 +466,22 @@ class _CourseListPageState extends State<CourseListPage> {
                   )
                 : ListView.separated(
                     physics: const AlwaysScrollableScrollPhysics(),
-                    padding: const EdgeInsets.symmetric(vertical: 8),
+                    padding: EdgeInsets.zero,
                     itemCount: _courses.length,
-                    separatorBuilder: (_, __) => Divider(
-                      height: 0.5,
-                      thickness: 0.5,
-                      color: theme.dividerColor,
-                      indent: 16,
+                    separatorBuilder: (_, __) => ColoredBox(
+                      color: theme.surfaceColor,
+                      child: Divider(
+                        height: 0.5,
+                        thickness: 0.5,
+                        color: theme.dividerColor,
+                        indent: 72,
+                      ),
                     ),
                     itemBuilder: (_, i) {
                       final course = _courses[i];
                       final isLive = course['kind'] == 'live_course';
                       final title = (course['title'] ??
-                              (isLive ? '大班课直播' : '小班课'))
+                              (isLive ? '公开直播' : '视频会议'))
                           .toString();
                       final count =
                           (course['participantCount'] as num?)?.toInt() ?? 0;
@@ -374,94 +491,119 @@ class _CourseListPageState extends State<CourseListPage> {
                               widget.defaultMaxParticipants);
                       final isFull = !isLive && maxP > 0 && count >= maxP;
                       final roomID = (course['meetingID'] ?? '').toString();
-                      final accent = isLive
+                      final isDark =
+                          Theme.of(context).brightness == Brightness.dark;
+                      final tagBg = isDark
+                          ? const Color(0xFF2C2C2E)
+                          : const Color(0xFFF2F2F2);
+                      final iconColor = isLive
                           ? const Color(0xFFFA5151)
                           : const Color(0xFF07C160);
-                      return ListTile(
-                        tileColor: theme.surfaceColor,
-                        leading: Container(
-                          width: 42,
-                          height: 42,
-                          decoration: BoxDecoration(
-                            color: accent.withValues(alpha: 0.12),
-                            borderRadius: BorderRadius.circular(10),
-                          ),
-                          child: Icon(
-                            isLive
-                                ? Icons.live_tv_rounded
-                                : Icons.school_rounded,
-                            color: accent,
-                            size: 22,
-                          ),
-                        ),
-                        title: Row(
-                          children: [
-                            Flexible(
-                              child: Text(
-                                title,
-                                maxLines: 1,
-                                overflow: TextOverflow.ellipsis,
-                                style: TextStyle(
-                                  color: theme.primaryTextColor,
-                                  fontSize: 15.5,
-                                  fontWeight: FontWeight.w500,
-                                ),
-                              ),
-                            ),
-                            const SizedBox(width: 6),
-                            Container(
-                              padding: const EdgeInsets.symmetric(
-                                horizontal: 5,
-                                vertical: 1,
-                              ),
-                              decoration: BoxDecoration(
-                                color: accent.withValues(alpha: 0.12),
-                                borderRadius: BorderRadius.circular(4),
-                              ),
-                              child: Text(
-                                isLive ? '大班课' : '小班课',
-                                style: TextStyle(
-                                  color: accent,
-                                  fontSize: 10,
-                                  fontWeight: FontWeight.w600,
-                                ),
-                              ),
-                            ),
-                          ],
-                        ),
-                        subtitle: Text(
-                          isLive
-                              ? '直播号 $roomID · $count 人在看'
-                              : '课程号 $roomID · $count / $maxP 人',
-                          style: TextStyle(
-                            color: theme.secondaryTextColor,
-                            fontSize: 12.5,
-                          ),
-                        ),
-                        trailing: FilledButton(
-                          onPressed: isFull
+                      return Material(
+                        color: theme.surfaceColor,
+                        child: InkWell(
+                          onTap: isFull
                               ? null
                               : () => widget.onJoinCourse(course),
-                          style: FilledButton.styleFrom(
-                            backgroundColor: accent,
-                            disabledBackgroundColor: theme.dividerColor,
+                          child: Padding(
                             padding: const EdgeInsets.symmetric(
-                              horizontal: 14,
-                              vertical: 0,
+                              horizontal: 16,
+                              vertical: 12,
                             ),
-                            minimumSize: const Size(56, 30),
-                            shape: RoundedRectangleBorder(
-                              borderRadius: BorderRadius.circular(16),
-                            ),
-                          ),
-                          child: Text(
-                            isFull ? '已满' : (isLive ? '观看' : '进入'),
-                            style: TextStyle(
-                              color: isFull
-                                  ? theme.hintTextColor
-                                  : Colors.white,
-                              fontSize: 12.5,
-                              fontWeight: FontWeight.w500,
+                            child: Row(
+                              children: [
+                                Container(
+                                  width: 44,
+                                  height: 44,
+                                  decoration: BoxDecoration(
+                                    color: iconColor.withValues(alpha: 0.10),
+                                    borderRadius: BorderRadius.circular(6),
+                                  ),
+                                  child: Icon(
+                                    isLive
+                                        ? Icons.live_tv_rounded
+                                        : Icons.videocam_rounded,
+                                    color: iconColor,
+                                    size: 22,
+                                  ),
+                                ),
+                                const SizedBox(width: 12),
+                                Expanded(
+                                  child: Column(
+                                    crossAxisAlignment:
+                                        CrossAxisAlignment.start,
+                                    mainAxisSize: MainAxisSize.min,
+                                    children: [
+                                      Row(
+                                        children: [
+                                          Flexible(
+                                            child: Text(
+                                              title,
+                                              maxLines: 1,
+                                              overflow: TextOverflow.ellipsis,
+                                              style: TextStyle(
+                                                color: theme.primaryTextColor,
+                                                fontSize: 16,
+                                                fontWeight: FontWeight.w400,
+                                              ),
+                                            ),
+                                          ),
+                                          const SizedBox(width: 6),
+                                          Container(
+                                            padding: const EdgeInsets.symmetric(
+                                              horizontal: 5,
+                                              vertical: 1.5,
+                                            ),
+                                            decoration: BoxDecoration(
+                                              color: tagBg,
+                                              borderRadius:
+                                                  BorderRadius.circular(3),
+                                            ),
+                                            child: Text(
+                                              isLive ? '公开直播' : '视频会议',
+                                              style: TextStyle(
+                                                color: theme.secondaryTextColor,
+                                                fontSize: 10.5,
+                                                fontWeight: FontWeight.w400,
+                                              ),
+                                            ),
+                                          ),
+                                        ],
+                                      ),
+                                      const SizedBox(height: 3),
+                                      Text(
+                                        isLive
+                                            ? '$count 人在看 · $roomID'
+                                            : '$count/$maxP 人 · $roomID',
+                                        style: TextStyle(
+                                          color: theme.secondaryTextColor,
+                                          fontSize: 13,
+                                        ),
+                                      ),
+                                    ],
+                                  ),
+                                ),
+                                const SizedBox(width: 8),
+                                Text(
+                                  isFull
+                                      ? '已满'
+                                      : (isLive ? '观看' : '进入'),
+                                  style: TextStyle(
+                                    color: isFull
+                                        ? theme.hintTextColor
+                                        : theme.secondaryTextColor,
+                                    fontSize: 13.5,
+                                  ),
+                                ),
+                                if (!isFull) ...[
+                                  const SizedBox(width: 2),
+                                  Icon(
+                                    Icons.chevron_right,
+                                    size: 18,
+                                    color: theme.hintTextColor,
+                                  ),
+                                ],
+                              ],
                             ),
                           ),
                         ),

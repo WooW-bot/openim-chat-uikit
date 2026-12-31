@@ -225,7 +225,7 @@ class _LiveCoursePlayerPageState extends State<LiveCoursePlayerPage> {
             Expanded(
               child: Center(
                 child: Text(
-                  '大班课为单向直播观看模式（不限人数）',
+                  '公开直播为单向观看模式（不限人数）',
                   style: TextStyle(
                     color: theme.hintTextColor,
                     fontSize: 13,
