@@ -2014,6 +2014,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           final client = HttpClient()
             ..connectionTimeout = const Duration(seconds: 6);
           Map<String, dynamic>? created;
+          String createdLiveURL = '';
+          String createdToken = '';
           try {
             final req = await client.postUrl(uri);
             req.headers.contentType = ContentType.json;
@@ -2035,6 +2037,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
               final data = decoded['data'];
               if (data is Map && data['meeting'] is Map) {
                 created = Map<String, dynamic>.from(data['meeting'] as Map);
+                createdLiveURL = (data['liveURL'] ?? '').toString();
+                createdToken = (data['token'] ?? '').toString();
               }
             } else {
               final msg = decoded is Map
@@ -2047,7 +2051,13 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
             client.close();
           }
           if (!mounted || created == null) return;
-          await _openLiveCoursePlayer(nav, created);
+          await _openLiveCoursePlayer(
+            nav,
+            created,
+            skipJoin: true,
+            initialLiveURL: createdLiveURL,
+            initialToken: createdToken,
+          );
         } catch (e) {
           if (!mounted) return;
           showWeChatToast(context, '开播失败: $e');
@@ -2067,41 +2077,73 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
 
   Future<void> _openLiveCoursePlayer(
     NavigatorState nav,
-    Map<String, dynamic> course,
-  ) async {
+    Map<String, dynamic> course, {
+    bool skipJoin = false,
+    String initialLiveURL = '',
+    String initialToken = '',
+  }) async {
     final roomID = (course['meetingID'] ?? '').toString();
     if (roomID.isEmpty) return;
     Map<String, dynamic> latest = course;
-    try {
-      final uri = Uri.parse(
-        '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/join',
-      );
-      final client = HttpClient()
-        ..connectionTimeout = const Duration(seconds: 6);
+    String liveURL = initialLiveURL;
+    String liveToken = initialToken;
+    if (!skipJoin) {
       try {
-        final req = await client.postUrl(uri);
-        req.headers.contentType = ContentType.json;
-        req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
-        req.headers.set('token', widget.chatToken);
-        req.write(jsonEncode({'meetingID': roomID}));
-        final resp = await req.close().timeout(const Duration(seconds: 6));
-        final raw = await utf8.decodeStream(resp);
-        final decoded = jsonDecode(raw);
-        if (decoded is Map &&
-            decoded['errCode'] == 0 &&
-            decoded['data'] is Map &&
-            decoded['data']['meeting'] is Map) {
-          latest = Map<String, dynamic>.from(decoded['data']['meeting'] as Map);
+        final uri = Uri.parse(
+          '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/join',
+        );
+        final client = HttpClient()
+          ..connectionTimeout = const Duration(seconds: 6);
+        try {
+          final req = await client.postUrl(uri);
+          req.headers.contentType = ContentType.json;
+          req.headers.set(
+            'operationID',
+            '${DateTime.now().millisecondsSinceEpoch}',
+          );
+          req.headers.set('token', widget.chatToken);
+          req.write(jsonEncode({'meetingID': roomID}));
+          final resp = await req.close().timeout(const Duration(seconds: 6));
+          final raw = await utf8.decodeStream(resp);
+          final decoded = jsonDecode(raw);
+          if (decoded is Map &&
+              decoded['errCode'] == 0 &&
+              decoded['data'] is Map &&
+              decoded['data']['meeting'] is Map) {
+            final data = decoded['data'] as Map;
+            latest = Map<String, dynamic>.from(data['meeting'] as Map);
+            liveURL = (data['liveURL'] ?? '').toString();
+            liveToken = (data['token'] ?? '').toString();
+          } else {
+            final msg = decoded is Map
+                ? (decoded['errMsg'] ?? decoded['errDlt'] ?? '该直播已结束')
+                    .toString()
+                : '该直播已结束';
+            if (mounted) showWeChatToast(context, msg);
+            return;
+          }
+        } finally {
+          client.close();
         }
-      } finally {
-        client.close();
+      } catch (e) {
+        debugPrint('_openLiveCoursePlayer join failed: $e');
+        if (mounted) showWeChatToast(context, '进入直播失败: $e');
+        return;
       }
-    } catch (e) {
-      debugPrint('_openLiveCoursePlayer join failed: $e');
     }
     if (!mounted) return;
+    if (latest['status'] == 'ended') {
+      showWeChatToast(context, '该直播已结束');
+      return;
+    }
     final creator = (latest['creatorUserID'] ?? '').toString();
     final selfID = OpenIM.iMManager.userID;
+    final me = _safeCurrentUserInfo();
+    final selfNickname = (me.nickname ?? '').trim().isNotEmpty
+        ? me.nickname!.trim()
+        : (me.userID ?? '').trim();
+    final eventsUrl =
+        '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/events?meetingID=${Uri.encodeQueryComponent(roomID)}';
     await nav.push(
       MaterialPageRoute(
         builder: (_) => LiveCoursePlayerPage(
@@ -2109,7 +2151,46 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           roomID: roomID,
           playUrl: (latest['playUrl'] ?? '').toString(),
           viewerCount: (latest['participantCount'] as num?)?.toInt() ?? 0,
+          creatorUserID: creator,
           canEnd: creator.isNotEmpty && creator == selfID,
+          liveURL: liveURL,
+          liveToken: liveToken,
+          eventsUrl: eventsUrl,
+          authToken: widget.chatToken,
+          onSendComment: (content) async {
+            final uri = Uri.parse(
+              '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/comment',
+            );
+            final client = HttpClient()
+              ..connectionTimeout = const Duration(seconds: 6);
+            try {
+              final req = await client.postUrl(uri);
+              req.headers.contentType = ContentType.json;
+              req.headers.set(
+                'operationID',
+                '${DateTime.now().millisecondsSinceEpoch}',
+              );
+              req.headers.set('token', widget.chatToken);
+              req.write(jsonEncode({
+                'meetingID': roomID,
+                'nickname': selfNickname,
+                'content': content,
+              }));
+              final resp =
+                  await req.close().timeout(const Duration(seconds: 6));
+              final raw = await utf8.decodeStream(resp);
+              final decoded = jsonDecode(raw);
+              if (decoded is! Map || decoded['errCode'] != 0) {
+                final msg = decoded is Map
+                    ? (decoded['errMsg'] ?? decoded['errDlt'] ?? '发送失败')
+                        .toString()
+                    : '发送失败';
+                throw StateError(msg);
+              }
+            } finally {
+              client.close();
+            }
+          },
           onLeave: () => _leaveMeetingOnServer(roomID),
           onEnd: () => _endMeetingOnServer(roomID),
         ),

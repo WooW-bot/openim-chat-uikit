@@ -15,6 +15,7 @@ dependencies:
     path: ../
   openim_chat_uikit_live:
     path: ../packages/openim_chat_uikit_live
+  livekit_client: ^2.5.0
   image_picker: ^1.1.2
   wechat_assets_picker: ^9.4.0
   video_player: ^2.9.2

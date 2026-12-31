@@ -162,7 +162,6 @@ class _CourseListPageState extends State<CourseListPage>
     final titleCtrl = TextEditingController();
     final maxCtrl =
         TextEditingController(text: '${widget.defaultMaxParticipants}');
-    final urlCtrl = TextEditingController();
     final confirmed = await showDialog<bool>(
       context: context,
       barrierColor: Colors.black.withValues(alpha: 0.45),
@@ -255,32 +254,13 @@ class _CourseListPageState extends State<CourseListPage>
                     ),
                     const SizedBox(height: 12),
                     if (isLive)
-                      labeledField(
-                        label: '流地址',
-                        field: TextField(
-                          controller: urlCtrl,
-                          keyboardType: TextInputType.url,
+                      Padding(
+                        padding: const EdgeInsets.symmetric(horizontal: 2),
+                        child: Text(
+                          '点击开播后将直接开启手机摄像头进行公开直播',
                           style: TextStyle(
-                            color: theme.primaryTextColor,
-                            fontSize: 15,
-                          ),
-                          decoration: InputDecoration(
-                            hintText: 'HLS/FLV，可留空',
-                            hintStyle: TextStyle(
-                              color: theme.hintTextColor,
-                              fontSize: 14,
-                            ),
-                            filled: true,
-                            fillColor: fieldFill,
-                            isDense: true,
-                            contentPadding: const EdgeInsets.symmetric(
-                              horizontal: 10,
-                              vertical: 10,
-                            ),
-                            border: OutlineInputBorder(
-                              borderRadius: BorderRadius.circular(6),
-                              borderSide: BorderSide.none,
-                            ),
+                            color: theme.secondaryTextColor,
+                            fontSize: 12.5,
                           ),
                         ),
                       )
@@ -381,7 +361,7 @@ class _CourseListPageState extends State<CourseListPage>
     final title =
         titleCtrl.text.trim().isEmpty ? defaultTitle : titleCtrl.text.trim();
     if (isLive) {
-      await widget.onCreateLiveCourse?.call(title, urlCtrl.text.trim());
+      await widget.onCreateLiveCourse?.call(title, '');
     } else {
       final parsedMax =
           int.tryParse(maxCtrl.text.trim()) ?? widget.defaultMaxParticipants;
