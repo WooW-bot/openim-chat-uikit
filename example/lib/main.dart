@@ -20,6 +20,7 @@ import 'package:video_player/video_player.dart';
 import 'package:wechat_assets_picker/wechat_assets_picker.dart';
 
 import 'im_bootstrap.dart';
+import 'live_course_player_page.dart';
 import 'login_page.dart';
 import 'session_store.dart';
 import 'video_player_page.dart';
@@ -1937,6 +1938,179 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
     return result;
   }
 
+  Future<bool> _fetchCanCreateCourse() async {
+    final uri = Uri.parse(
+      '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/course_permission',
+    );
+    final client = HttpClient()
+      ..connectionTimeout = const Duration(seconds: 6);
+    try {
+      final req = await client.postUrl(uri);
+      req.headers.contentType = ContentType.json;
+      req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+      req.headers.set('token', widget.chatToken);
+      req.write('{}');
+      final resp = await req.close().timeout(const Duration(seconds: 6));
+      if (resp.statusCode != 200) return false;
+      final raw = await utf8.decodeStream(resp);
+      final decoded = jsonDecode(raw);
+      if (decoded is Map && decoded['errCode'] == 0) {
+        final data = decoded['data'];
+        if (data is Map) return data['canCreateCourse'] == true;
+      }
+      return false;
+    } catch (e) {
+      debugPrint('_fetchCanCreateCourse failed: $e');
+      return false;
+    } finally {
+      client.close();
+    }
+  }
+
+  Future<List<Map<String, dynamic>>> _fetchAllCourses() async {
+    final all = await _fetchLiveMeetings('');
+    return all
+        .where((m) => m['kind'] == 'course' || m['kind'] == 'live_course')
+        .toList();
+  }
+
+  Widget _buildCourseListPage() {
+    final nav = Navigator.of(context);
+    return CourseListPage(
+      fetchCourses: _fetchAllCourses,
+      fetchCanCreateCourse: _fetchCanCreateCourse,
+      onCreateCourse: (title, maxParticipants) async {
+        try {
+          final res = await _callMeetingApi(
+            path: '/meeting/create',
+            body: {
+              'title': title,
+              'kind': 'course',
+              'maxParticipants': maxParticipants,
+            },
+          );
+          if (!mounted) return;
+          _openMeetingRoom(
+            nav,
+            res.meeting,
+            initialCert: res.cert,
+          );
+        } catch (e) {
+          if (!mounted) return;
+          showWeChatToast(context, '开课失败: $e');
+        }
+      },
+      onCreateLiveCourse: (title, playUrl) async {
+        try {
+          final uri = Uri.parse(
+            '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/create',
+          );
+          final client = HttpClient()
+            ..connectionTimeout = const Duration(seconds: 6);
+          Map<String, dynamic>? created;
+          try {
+            final req = await client.postUrl(uri);
+            req.headers.contentType = ContentType.json;
+            req.headers.set(
+              'operationID',
+              '${DateTime.now().millisecondsSinceEpoch}',
+            );
+            req.headers.set('token', widget.chatToken);
+            req.write(jsonEncode({
+              'title': title,
+              'kind': 'live_course',
+              'playUrl': playUrl,
+            }));
+            final resp =
+                await req.close().timeout(const Duration(seconds: 6));
+            final raw = await utf8.decodeStream(resp);
+            final decoded = jsonDecode(raw);
+            if (decoded is Map && decoded['errCode'] == 0) {
+              final data = decoded['data'];
+              if (data is Map && data['meeting'] is Map) {
+                created = Map<String, dynamic>.from(data['meeting'] as Map);
+              }
+            } else {
+              final msg = decoded is Map
+                  ? (decoded['errMsg'] ?? decoded['errDlt'] ?? '开播失败')
+                      .toString()
+                  : '开播失败';
+              throw StateError(msg);
+            }
+          } finally {
+            client.close();
+          }
+          if (!mounted || created == null) return;
+          await _openLiveCoursePlayer(nav, created);
+        } catch (e) {
+          if (!mounted) return;
+          showWeChatToast(context, '开播失败: $e');
+        }
+      },
+      onJoinCourse: (course) {
+        if (course['kind'] == 'live_course') {
+          unawaited(_openLiveCoursePlayer(nav, course));
+        } else {
+          final info = MeetingInfo.fromDataMap(course);
+          if (info.meetingID.isEmpty) return;
+          _openMeetingRoom(nav, info);
+        }
+      },
+    );
+  }
+
+  Future<void> _openLiveCoursePlayer(
+    NavigatorState nav,
+    Map<String, dynamic> course,
+  ) async {
+    final roomID = (course['meetingID'] ?? '').toString();
+    if (roomID.isEmpty) return;
+    Map<String, dynamic> latest = course;
+    try {
+      final uri = Uri.parse(
+        '${widget.chatApiAddr.replaceAll(RegExp(r'/+$'), '')}/meeting/join',
+      );
+      final client = HttpClient()
+        ..connectionTimeout = const Duration(seconds: 6);
+      try {
+        final req = await client.postUrl(uri);
+        req.headers.contentType = ContentType.json;
+        req.headers.set('operationID', '${DateTime.now().millisecondsSinceEpoch}');
+        req.headers.set('token', widget.chatToken);
+        req.write(jsonEncode({'meetingID': roomID}));
+        final resp = await req.close().timeout(const Duration(seconds: 6));
+        final raw = await utf8.decodeStream(resp);
+        final decoded = jsonDecode(raw);
+        if (decoded is Map &&
+            decoded['errCode'] == 0 &&
+            decoded['data'] is Map &&
+            decoded['data']['meeting'] is Map) {
+          latest = Map<String, dynamic>.from(decoded['data']['meeting'] as Map);
+        }
+      } finally {
+        client.close();
+      }
+    } catch (e) {
+      debugPrint('_openLiveCoursePlayer join failed: $e');
+    }
+    if (!mounted) return;
+    final creator = (latest['creatorUserID'] ?? '').toString();
+    final selfID = OpenIM.iMManager.userID;
+    await nav.push(
+      MaterialPageRoute(
+        builder: (_) => LiveCoursePlayerPage(
+          title: (latest['title'] ?? '大班课直播').toString(),
+          roomID: roomID,
+          playUrl: (latest['playUrl'] ?? '').toString(),
+          viewerCount: (latest['participantCount'] as num?)?.toInt() ?? 0,
+          canEnd: creator.isNotEmpty && creator == selfID,
+          onLeave: () => _leaveMeetingOnServer(roomID),
+          onEnd: () => _endMeetingOnServer(roomID),
+        ),
+      ),
+    );
+  }
+
   void _openMeetingRoom(
     NavigatorState nav,
     MeetingInfo meeting, {
@@ -2366,6 +2540,10 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           if (!_sessionReady)
             const SizedBox.shrink()
           else
+            _buildCourseListPage(),
+          if (!_sessionReady)
+            const SizedBox.shrink()
+          else
           ValueListenableBuilder<ThemeMode>(
             valueListenable: _themeMode,
             builder: (_, mode, __) => MePage(
@@ -2414,6 +2592,8 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
           ),
         ),
         child: BottomNavigationBar(
+          type: BottomNavigationBarType.fixed,
+          showUnselectedLabels: true,
           currentIndex: _tabIndex,
           onTap: (index) => setState(() => _tabIndex = index),
           backgroundColor: theme.inputBarBackground,
@@ -2500,6 +2680,11 @@ class _HomePageState extends State<_HomePage> with WidgetsBindingObserver {
                 ),
               ),
               label: '通讯录',
+            ),
+            const BottomNavigationBarItem(
+              icon: Icon(Icons.school_outlined, size: 25),
+              activeIcon: Icon(Icons.school_rounded, size: 25),
+              label: '网课',
             ),
             const BottomNavigationBarItem(
               icon: _WeChatTabIcon(

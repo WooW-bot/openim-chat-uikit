@@ -25,6 +25,7 @@ class ConversationListPage extends StatefulWidget {
     this.onAddGroupTap,
     this.onMeetingTap,
     this.onVoiceRoomTap,
+    this.onCourseTap,
     this.onScanTap,
     this.statusBannerText,
     this.statusBannerIsError = true,
@@ -48,6 +49,7 @@ class ConversationListPage extends StatefulWidget {
   final VoidCallback? onAddGroupTap;
   final VoidCallback? onMeetingTap;
   final VoidCallback? onVoiceRoomTap;
+  final VoidCallback? onCourseTap;
   final VoidCallback? onScanTap;
   /// Optional top connection status banner (e.g. "正在连接…" / "当前网络不可用").
   final String? statusBannerText;
@@ -154,6 +156,7 @@ class _ConversationListPageState extends State<ConversationListPage> {
               widget.onAddGroupTap != null ||
               widget.onMeetingTap != null ||
               widget.onVoiceRoomTap != null ||
+              widget.onCourseTap != null ||
               widget.onScanTap != null)
             PopupMenuButton<String>(
               color: const Color(0xFF4C4C4C),
@@ -200,6 +203,9 @@ class _ConversationListPageState extends State<ConversationListPage> {
                     break;
                   case 'voice_room':
                     widget.onVoiceRoomTap?.call();
+                    break;
+                  case 'course':
+                    widget.onCourseTap?.call();
                     break;
                   case 'scan':
                     widget.onScanTap?.call();
@@ -311,6 +317,24 @@ class _ConversationListPageState extends State<ConversationListPage> {
                         SizedBox(width: 12),
                         Text(
                           '语音房',
+                          style: TextStyle(color: Colors.white, fontSize: 15),
+                        ),
+                      ],
+                    ),
+                  ),
+                if (widget.onCourseTap != null)
+                  const PopupMenuItem<String>(
+                    value: 'course',
+                    child: Row(
+                      children: [
+                        Icon(
+                          Icons.school_outlined,
+                          color: Colors.white,
+                          size: 20,
+                        ),
+                        SizedBox(width: 12),
+                        Text(
+                          '网课',
                           style: TextStyle(color: Colors.white, fontSize: 15),
                         ),
                       ],
